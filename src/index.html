@@ -588,6 +588,120 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
    (desktop and mobile frames share the same ratio) */
 #footer-stripes{display:block;width:100%;aspect-ratio:1440/171;height:auto;margin-top:8px}
 
+/* ===================== STAY IN ORBIT MODAL ===================== */
+/* Figma "Stay In Orbit Modal" (desktop 960x628, mobile 272x414). Per the
+   annotations: the four racing-stripe rules draw themselves in around the
+   panel — top from the right, right from the bottom, bottom from the left,
+   left from the top — and the panel background and copy fade in behind
+   them. Closing plays the same sequence in reverse. */
+.orbit-modal{
+  position:fixed;inset:0;z-index:40;
+  display:flex;align-items:center;justify-content:center;
+  padding:20px;
+  overflow-y:auto;overscroll-behavior:contain;
+  visibility:hidden;pointer-events:none;
+  /* held visible until the closing animation finishes */
+  transition:visibility 0s linear .65s;
+}
+.orbit-modal.open{visibility:visible;pointer-events:auto;transition-delay:0s}
+/* page scroll is frozen while the modal is up (Lenis is stopped in JS too) */
+html.modal-open,html.modal-open body{overflow:hidden}
+
+.orbit-modal-panel{
+  position:relative;
+  width:min(960px,100%);
+  padding:80px;
+}
+/* the translucent, blurred panel fill lives on a pseudo-element so it can
+   fade independently of the rules, which draw rather than fade */
+.orbit-modal-panel::before{
+  content:'';
+  position:absolute;inset:0;
+  background:rgba(5,5,5,.6);
+  -webkit-backdrop-filter:blur(30px);backdrop-filter:blur(30px);
+  opacity:0;
+  transition:opacity .35s ease;
+}
+.orbit-modal.open .orbit-modal-panel::before{opacity:1;transition-delay:.18s}
+
+.orbit-modal-content{
+  position:relative;z-index:1;
+  display:flex;flex-direction:column;align-items:center;gap:80px;
+  opacity:0;
+  transition:opacity .35s ease;
+}
+.orbit-modal.open .orbit-modal-content{opacity:1;transition-delay:.18s}
+
+.orbit-modal-head{
+  display:flex;flex-direction:column;gap:10px;
+  align-items:center;text-align:center;max-width:800px;
+}
+.orbit-modal-head h2{
+  font-family:'Anta',sans-serif;
+  font-size:32px;font-weight:400;color:#fff;
+}
+.orbit-modal-head p{
+  font-family:'Montserrat',sans-serif;
+  font-size:20px;font-weight:400;line-height:1.35;color:#fff;
+}
+
+/* Figma "Close" component: 32px X, #A7A7A7 default / #FFFFFF hover */
+.orbit-modal-close{
+  position:absolute;top:20px;right:20px;z-index:2;
+  width:32px;height:32px;padding:0;
+  background:none;border:none;cursor:pointer;
+  color:#a7a7a7;
+  opacity:0;
+  transition:opacity .35s ease, color .3s ease;
+}
+.orbit-modal.open .orbit-modal-close{opacity:1;transition-delay:.18s,0s}
+.orbit-modal-close:hover,.orbit-modal-close:focus-visible{color:#fff}
+.orbit-modal-close svg{display:block;width:100%;height:100%}
+
+/* Social block: same markup and hover behaviour as the #crew section (it is
+   cloned from there), only the icon scale differs — Figma halves them. */
+.orbit-modal .social-grid{
+  display:grid;grid-template-columns:repeat(2,1fr);
+  gap:40px;width:540px;max-width:100%;
+}
+.orbit-modal .social-icon{height:62.5px}
+.orbit-modal .social-group:nth-child(1) .social-icon svg{height:62.5px;width:auto}
+.orbit-modal .social-group:nth-child(2) .social-icon svg{height:62.5px;width:auto}
+.orbit-modal .social-group:nth-child(3) .social-icon svg{height:56.5px;width:auto}
+.orbit-modal .social-group:nth-child(4) .social-icon svg{height:50px;width:auto}
+
+/* The rules overhang the panel by 15px at each end, as drawn in Figma. */
+.orbit-rule{
+  position:absolute;z-index:2;
+  transform:scale(0);
+  transition:transform .45s cubic-bezier(.22,1,.36,1) .18s;
+}
+.orbit-modal.open .orbit-rule{transform:scale(1);transition-delay:0s}
+.orbit-rule-top{
+  top:0;left:-15px;right:-15px;height:4px;background:#F5B345;
+  transform:scaleX(0);transform-origin:right;      /* draws in from the right */
+}
+.orbit-rule-bottom{
+  bottom:0;left:-15px;right:-15px;height:4px;background:#8F0178;
+  transform:scaleX(0);transform-origin:left;       /* draws in from the left */
+}
+.orbit-rule-left{
+  left:0;top:-15px;bottom:-15px;width:4px;background:#360084;
+  transform:scaleY(0);transform-origin:top;        /* draws in from the top */
+}
+.orbit-rule-right{
+  right:0;top:-15px;bottom:-15px;width:4px;background:#DF1A58;
+  transform:scaleY(0);transform-origin:bottom;     /* draws in from the bottom */
+}
+@media(prefers-reduced-motion:reduce){
+  .orbit-modal,.orbit-modal-panel::before,.orbit-modal-content,
+  .orbit-modal-close,.orbit-rule{transition-duration:.01ms;transition-delay:0s}
+  .orbit-modal.open .orbit-modal-panel::before,
+  .orbit-modal.open .orbit-modal-content,
+  .orbit-modal.open .orbit-modal-close,
+  .orbit-modal.open .orbit-rule{transition-delay:0s}
+}
+
 /* ===================== RESPONSIVE ===================== */
 /* .hero has 160px side padding; the 965px nowrap headline needs >=1285px */
 @media(max-width:1300px){
@@ -660,6 +774,20 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
   .footer-brand{padding:0 16px;gap:12px}
   .footer-brand img{height:23px}
   .footer-legal{font-size:10px}   /* Figma mobile: 10px */
+  /* Stay In Orbit modal — Figma mobile: 272x414 panel, 2x2 icons, no handles */
+  .orbit-modal{padding:16px}
+  .orbit-modal-panel{width:min(272px,100%);padding:52px 20px 48px}
+  .orbit-modal-content{gap:28px}
+  .orbit-modal-head{gap:0;max-width:232px}
+  .orbit-modal-head h2{font-size:24px}
+  .orbit-modal-head p{font-size:14px}
+  .orbit-modal-close{top:12px;right:20px}
+  .orbit-modal .social-grid{width:min(232px,100%)}
+  .orbit-modal .social-icon{height:60px}
+  .orbit-modal .social-group:nth-child(1) .social-icon svg{height:60px;width:auto}
+  .orbit-modal .social-group:nth-child(2) .social-icon svg{height:60px;width:auto}
+  .orbit-modal .social-group:nth-child(3) .social-icon svg{height:54px;width:auto}
+  .orbit-modal .social-group:nth-child(4) .social-icon svg{height:50px;width:auto}
 }
 </style>
 </head>
@@ -677,15 +805,16 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
 
 <!-- Nav Bar -->
 <nav class="nav" id="nav">
-  <div class="nav-logo">
+  <!-- Figma: clicking the stamp logo returns the visitor to the home page -->
+  <a href="./" class="nav-logo" aria-label="Hazy Space Ranger Studios - home">
     <img src="stamp-logo.svg" alt="HSRS Logo" />
-  </div>
+  </a>
   <ul class="nav-links">
     <li><a href="#celestra">Games</a></li>
     <li><a href="#about">About</a></li>
     <li><a href="#crew">Mission Control</a></li>
   </ul>
-  <a href="#crew" class="cta nav-cta">
+  <button type="button" class="cta nav-cta" data-orbit-open>
     <!-- each shape overlaps its right neighbor by 1 viewBox unit so the shared
          diagonal edges can't antialias into hairline seams -->
     <div class="stripe stripe-1"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H1L49 46H0V0Z" fill="#360084"/></svg></div>
@@ -693,7 +822,7 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
     <div class="stripe stripe-3"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M48 0H97L145 46H96L48 0Z" fill="#DF1A58"/></svg></div>
     <div class="stripe stripe-4"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M96 0H144V46L96 0Z" fill="#F5B345"/></svg></div>
     <span class="cta-label">Stay In Orbit</span>
-  </a>
+  </button>
 
   <!-- Mobile-only: cursive wordmark + hamburger -->
   <div class="nav-cursive">Out There</div>
@@ -706,13 +835,13 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
     <a href="#celestra">Games</a>
     <a href="#about">About</a>
     <a href="#crew">Mission Control</a>
-    <a href="#crew" class="cta nav-menu-cta">
+    <button type="button" class="cta nav-menu-cta" data-orbit-open>
       <div class="stripe stripe-1"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H1L49 46H0V0Z" fill="#360084"/></svg></div>
       <div class="stripe stripe-2"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H49L97 46H48L0 0Z" fill="#8F0178"/></svg></div>
       <div class="stripe stripe-3"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M48 0H97L145 46H96L48 0Z" fill="#DF1A58"/></svg></div>
       <div class="stripe stripe-4"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M96 0H144V46L96 0Z" fill="#F5B345"/></svg></div>
       <span class="cta-label">Stay In Orbit</span>
-    </a>
+    </button>
   </div>
 </nav>
 
@@ -732,13 +861,13 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
     </div>
 
     <!-- Mobile-only marquee CTA -->
-    <a href="#crew" class="cta hero-cta" id="hero-cta">
+    <button type="button" class="cta hero-cta" id="hero-cta" data-orbit-open>
       <div class="stripe stripe-1"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H1L49 46H0V0Z" fill="#360084"/></svg></div>
       <div class="stripe stripe-2"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H49L97 46H48L0 0Z" fill="#8F0178"/></svg></div>
       <div class="stripe stripe-3"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M48 0H97L145 46H96L48 0Z" fill="#DF1A58"/></svg></div>
       <div class="stripe stripe-4"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M96 0H144V46L96 0Z" fill="#F5B345"/></svg></div>
       <span class="cta-label">Stay In Orbit</span>
-    </a>
+    </button>
   </div>
 </section>
 
@@ -754,13 +883,13 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
   <div class="celestra-text">
     <h2>Project Celestra</h2>
     <p>Project Celestra is a strategy game for 3 to 6 players where rival ant colonies clash for territorial dominance on a hex battlefield. Players deploy ants, build powerful decks, and fight to hold the most valuable ground. Push toward the center for maximum points or hang back and build an unstoppable army. Every session plays differently, every decision matters. Currently in development by Hazy Space Ranger Studios LLC. Follow us on social media to be the first to know when we launch on Kickstarter.</p>
-    <a href="#crew" class="cta primary-cta">
+    <button type="button" class="cta primary-cta" data-orbit-open>
       <div class="stripe stripe-1"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H1L49 46H0V0Z" fill="#360084"/></svg></div>
       <div class="stripe stripe-2"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H49L97 46H48L0 0Z" fill="#8F0178"/></svg></div>
       <div class="stripe stripe-3"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M48 0H97L145 46H96L48 0Z" fill="#DF1A58"/></svg></div>
       <div class="stripe stripe-4"><svg preserveAspectRatio="none" viewBox="0 0 144 46" xmlns="http://www.w3.org/2000/svg"><path d="M96 0H144V46L96 0Z" fill="#F5B345"/></svg></div>
       <span class="cta-label">Stay In Orbit</span>
-    </a>
+    </button>
   </div>
   <!-- the starfield assembles into the ant here (desktop + mobile) -->
   <div class="celestra-ant" id="celestra-ant"></div>
@@ -859,10 +988,34 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
 <footer class="footer">
   <div class="footer-brand">
     <img src="assets/footer-wordmark.webp" alt="Hazy Space Ranger Studios" width="600" height="70" />
-    <p class="footer-legal">© 2026 Hazy Space Ranger Studios LLC. All rights reserved. "Hazy Space Ranger Studios," "Out There," and "Project Celestra" are trademarks of Hazy Space Ranger Studios LLC, Chicago, IL. This site sets no cookies and we collect no personal information. Fonts and code libraries load from third-party services, which receive your IP address.</p>
+    <p class="footer-legal">© 2026 Hazy Space Ranger Studios LLC. All rights reserved. "Hazy Space Ranger Studios," "Out There," and "Project Celestra" are trademarks of Hazy Space Ranger Studios LLC, Chicago, IL. This site sets no cookies, uses no analytics or trackers, and we collect no personal information. Our web host keeps standard server logs.</p>
   </div>
   <canvas id="footer-stripes"></canvas>
 </footer>
+
+<!-- Stay In Orbit modal — opened by every "Stay In Orbit" CTA -->
+<div class="orbit-modal" id="orbit-modal" role="dialog" aria-modal="true"
+     aria-labelledby="orbit-modal-title" aria-hidden="true">
+  <div class="orbit-modal-panel">
+    <!-- the four racing-stripe rules draw in around the panel on open -->
+    <span class="orbit-rule orbit-rule-top"></span>
+    <span class="orbit-rule orbit-rule-right"></span>
+    <span class="orbit-rule orbit-rule-bottom"></span>
+    <span class="orbit-rule orbit-rule-left"></span>
+    <button type="button" class="orbit-modal-close" id="orbit-modal-close" aria-label="Close">
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M17.4141 16L26 7.4141L24.5859 6L16 14.5859L7.4143 6L6 7.4141L14.5859 16L6 24.5859L7.4143 26L16 17.4141L24.5859 26L26 24.5859L17.4141 16Z" fill="currentColor"/></svg>
+    </button>
+    <div class="orbit-modal-content">
+      <div class="orbit-modal-head">
+        <h2 id="orbit-modal-title">Stay In Orbit</h2>
+        <p>Follow along for behind the scenes updates, early peeks at what we are building, and the occasional transmission from deep space. We would love to have you with us for the journey.</p>
+      </div>
+      <!-- filled at init with a clone of the #crew social grid, so the links
+           and their tied hover states can never drift apart from the section -->
+      <div class="social-grid" id="orbit-modal-social"></div>
+    </div>
+  </div>
+</div>
 
 <script>
 // === Intro animation sequence ===
@@ -964,8 +1117,67 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
   };
   burger.addEventListener('click', () => setOpen(!menu.classList.contains('open')));
   // close when a link is tapped or when leaving mobile width
-  menu.querySelectorAll('a').forEach(a => a.addEventListener('click', () => setOpen(false)));
+  menu.querySelectorAll('a, button').forEach(el => el.addEventListener('click', () => setOpen(false)));
   window.addEventListener('resize', () => { if (window.innerWidth >= 768) setOpen(false); });
+})();
+</script>
+
+<script>
+// === Stay In Orbit modal ===
+// Figma annotates every "Primary CTA" as "Opens Stay In Orbit Modal" and the
+// X as "Closes Modal". Escape and a click outside the panel dismiss it too.
+(() => {
+  const modal = document.getElementById('orbit-modal');
+  const source = document.querySelector('#crew .social-grid');
+  if (!modal || !source) return;
+
+  const panel = modal.querySelector('.orbit-modal-panel');
+  const closeBtn = document.getElementById('orbit-modal-close');
+  const socials = document.getElementById('orbit-modal-social');
+
+  // one copy of the social links, so the modal and the section can't diverge
+  socials.replaceChildren(...Array.from(source.children, el => el.cloneNode(true)));
+
+  let lastFocus = null;
+
+  function open(trigger) {
+    lastFocus = trigger || document.activeElement;
+    modal.classList.add('open');
+    modal.setAttribute('aria-hidden', 'false');
+    document.documentElement.classList.add('modal-open');
+    if (window.__lenis) window.__lenis.stop();
+    closeBtn.focus();
+  }
+
+  function close() {
+    if (!modal.classList.contains('open')) return;
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+    document.documentElement.classList.remove('modal-open');
+    if (window.__lenis) window.__lenis.start();
+    if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+    lastFocus = null;
+  }
+
+  document.querySelectorAll('[data-orbit-open]').forEach(btn => {
+    btn.addEventListener('click', () => open(btn));
+  });
+  closeBtn.addEventListener('click', close);
+
+  // clicking anywhere off the panel dismisses
+  modal.addEventListener('mousedown', e => { if (!panel.contains(e.target)) close(); });
+
+  document.addEventListener('keydown', e => {
+    if (!modal.classList.contains('open')) return;
+    if (e.key === 'Escape') { close(); return; }
+    if (e.key !== 'Tab') return;
+    // keep focus inside the dialog while it is up
+    const f = modal.querySelectorAll('button, a[href]');
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
 })();
 </script>
 
@@ -1086,6 +1298,8 @@ uniform float uTime;
 uniform float uSize;
 uniform float uForm;
 uniform float uBright;
+uniform float uToneExp;   // per-image tone curve (see TONE_TARGET below)
+uniform float uToneGain;
 uniform sampler2D uTexture;
 uniform sampler2D uTouch;
 uniform vec2 uResolution;
@@ -1101,7 +1315,10 @@ void main(){
   // giving precise edge definition instead of a uniform blob.
   vec4 col = texture2D(uTexture, vec2(pUV.x, 1.0 - pUV.y));
   float grey = max(col.r, max(col.g, col.b));
-  grey = pow(grey, 0.75); // lift midtones: skin/hair at 0.4 → 0.57, black stays 0
+  // Tone curve is solved per image in JS so every portrait averages the same
+  // grey. The exponent lifts or lowers midtones without ever clipping (0 and
+  // 1 are fixed points); the gain only darkens, so highlights survive too.
+  grey = pow(grey, uToneExp) * uToneGain;
 
   float seed = fract(sin(pindex * 12.9898) * 43758.5453);
   float f = isAnt * smoothstep(seed * 0.55, seed * 0.55 + 0.45, uForm);
@@ -1140,8 +1357,9 @@ void main(){
   psize *= mix(0.35, 1.0, ft);
 
   // Brightness: max ~0.8 when fully formed (was 1.8 — too hot). 20% cooler.
-  // uBright lifts the whole image on mobile, where smaller particles at 1x
-  // pixel ratio read dimmer than the same scene on desktop.
+  // uBright is 1.0 on both breakpoints now; the mobile lift it used to carry
+  // is handled properly by uSize, which is solved against the anchor area,
+  // the particle count and the device pixel ratio.
   float twinkle = sin(uTime * 1.5 + pindex * 0.5) * 0.2 + 0.8;
   // Brightness scales with each particle's own formation progress: parked
   // ring particles are fully dark (no visible clumps when the viewport sweeps
@@ -1385,6 +1603,17 @@ void main(){
   // dark pixels = tiny dim ones. No pre-baked brightness attributes needed.
   const PORTRAIT_COUNT = isMobile ? 2400 : 8000;
 
+  // How bright a formed image LOOKS is its average luminance: the light its
+  // particles lay down per unit of anchor area. That depends on the image's
+  // own tone, on how many particles are spread across how large an anchor,
+  // and — because gl_PointSize is in DEVICE pixels — on the display's pixel
+  // ratio. None of the three used to be compensated, so the planet rendered
+  // ~11x dimmer than a team portrait on desktop, and every image rendered
+  // ~2x dimmer on mobile than on desktop. uToneExp/uToneGain normalise the
+  // first; uSize is now solved from the other two.
+  const TONE_TARGET = 0.80;   // mean particle grey every image is pulled toward
+  const LUMINANCE   = 0.28;   // light per unit area (today's desktop average)
+
   function createPortrait(photoSrc, anchorId) {
     const PC = PORTRAIT_COUNT;
     const pos  = new Float32Array(PC * 3);
@@ -1430,9 +1659,12 @@ void main(){
       fragmentShader: portraitFragmentShader,
       uniforms: {
         uTime:       material.uniforms.uTime,
-        uSize:       { value: isMobile ? 2.0 : 1.7 },  /* 1.35 * 1.5 DPR comp */
+        uSize:       { value: isMobile ? 2.0 : 1.7 },  // re-solved once the image loads
         uForm:       { value: 0 },
-        uBright:     { value: isMobile ? 1.3 : 1.0 },
+        // no mobile lift any more — uSize equalises the two breakpoints
+        uBright:     { value: 1.0 },
+        uToneExp:    { value: 0.75 },
+        uToneGain:   { value: 1.0 },
         uTexture:    { value: null },
         uTouch:      material.uniforms.uTouch,
         uResolution: material.uniforms.uResolution,
@@ -1453,6 +1685,9 @@ void main(){
 
     const el = document.getElementById(anchorId);
     let pts = null, texLoaded = false, poolReady = false;
+    // mean grey this image will actually average once its tone curve is
+    // applied, plus the anchor size/DPR uSize was last solved for
+    let greyBar = 0, lastArea = 0, lastPR = 0;
     let formed = false, fFrom = 0, fTarget = 0, fStart = 0;
 
     // Load image as THREE.Texture for the shader
@@ -1498,8 +1733,12 @@ void main(){
       bgSamples.sort((a,b) => a-b);
       const bgLum = bgSamples[bgSamples.length>>1];
 
-      // Weighted pool: pixels more different from background appear more often
+      // Weighted pool: pixels more different from background appear more often.
+      // The histogram tracks the raw grey the SHADER will read (max channel),
+      // weighted the same way, so the tone solve below sees exactly the pixels
+      // that end up being drawn rather than the whole image.
       const pool = [];
+      const H = new Float64Array(64);
       for (let y = 0; y < ah; y++) {
         for (let x = 0; x < aw; x++) {
           const idx = (y*aw+x)*4;
@@ -1509,6 +1748,8 @@ void main(){
                                          (lum>0.08&&lum<0.95)?0.25:0), 1);
           if (prob < 0.05) continue;
           const reps = Math.max(1, Math.round(prob * 12));
+          const raw = Math.max(d[idx], d[idx+1], d[idx+2]) / 255;
+          H[Math.min(63, raw * 64 | 0)] += reps;
           for (let r = 0; r < reps; r++) pool.push({ u: x/aw, v: y/ah });
         }
       }
@@ -1517,6 +1758,38 @@ void main(){
         const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
       }
       pts = pool;
+
+      // Solve pow(raw, E) so this image's mean particle grey lands on
+      // TONE_TARGET. E is clamped so a dark image gets lifted without having
+      // its contrast flattened away; whatever the clamp leaves over is taken
+      // out by a gain. The gain only ever darkens — a gain above 1 would clip
+      // highlights, whereas the exponent never can (0 and 1 map to themselves).
+      const meanAt = (E) => {
+        let t = 0, n = 0;
+        for (let b = 0; b < 64; b++) {
+          const c = H[b];
+          if (!c) continue;
+          t += Math.pow((b + 0.5) / 64, E) * c; n += c;
+        }
+        return n ? t / n : 1;
+      };
+      const E_MIN = 0.55, E_MAX = 2.5;
+      let E;
+      if (meanAt(E_MIN) <= TONE_TARGET)      E = E_MIN;
+      else if (meanAt(E_MAX) >= TONE_TARGET) E = E_MAX;
+      else {
+        let lo = E_MIN, hi = E_MAX;
+        for (let i = 0; i < 24; i++) {
+          const mid = (lo + hi) / 2;
+          if (meanAt(mid) > TONE_TARGET) lo = mid; else hi = mid;
+        }
+        E = (lo + hi) / 2;
+      }
+      const gain = Math.min(1, TONE_TARGET / meanAt(E));
+      mat.uniforms.uToneExp.value  = E;
+      mat.uniforms.uToneGain.value = gain;
+      greyBar = meanAt(E) * gain;
+      lastArea = 0;   // force uSize to be re-solved against the new greyBar
 
       // Write pixel UVs into pUV attribute
       const n = Math.min(PC, pool.length);
@@ -1551,6 +1824,18 @@ void main(){
       const r = el.getBoundingClientRect();
       const vh = window.innerHeight;
       const cy = r.top + r.height * 0.5;
+
+      // Solve the dot size that puts LUMINANCE worth of light on every unit of
+      // this anchor, given how many particles cover it and how many device
+      // pixels a CSS pixel is worth. Re-solved only when one of those changes,
+      // so resizing or dragging to another monitor keeps the image matched.
+      const area = r.width * r.height;
+      const pr = renderer2.getPixelRatio();
+      if (greyBar > 0 && area > 0 && (area !== lastArea || pr !== lastPR)) {
+        lastArea = area; lastPR = pr;
+        mat.uniforms.uSize.value = (pr / (2 * Math.pow(greyBar, 1.5)))
+          * Math.sqrt(4 * LUMINANCE * area / (Math.PI * PC));
+      }
       const inView = r.height > 0 && cy > 180 && cy < vh - 180;
 
       if (inView && !formed) {
@@ -1695,6 +1980,7 @@ void main(){
   // compositor moves together with the content, so they're glued to their
   // sections regardless of how the page is scrolled.
   const lenis = window.Lenis ? new window.Lenis() : null;
+  window.__lenis = lenis;   // the modal stops/starts it while it is open
 
   // Anchor links must route through Lenis (native jumps would fight it)
   document.querySelectorAll('a[href^="#"]').forEach(a => {
