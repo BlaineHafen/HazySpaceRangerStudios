@@ -619,11 +619,21 @@ html.modal-open,html.modal-open body{overflow:hidden}
    own opacity transitions alone. */
 .orbit-modal-scrim{
   position:fixed;inset:0;z-index:0;
-  background:#000;
-  opacity:0;pointer-events:none;
-  transition:opacity .35s ease;
+  /* The dim rides on the background's ALPHA, not the element's opacity: at
+     opacity .7 the sharp, unblurred page would show through by 30% and the
+     blur below would read as a ghost. Kept fully opaque, the blur is clean. */
+  background:rgba(0,0,0,0);
+  pointer-events:none;
+  -webkit-backdrop-filter:blur(0px);backdrop-filter:blur(0px);
+  transition:background-color .35s ease, backdrop-filter .35s ease,
+             -webkit-backdrop-filter .35s ease;
 }
-.orbit-modal.open .orbit-modal-scrim{opacity:.3}
+/* black at 70% leaves the page behind at 30% brightness; the blur is half the
+   panel's own 30px, enough to push the starfield well back without mush */
+.orbit-modal.open .orbit-modal-scrim{
+  background:rgba(0,0,0,.7);
+  -webkit-backdrop-filter:blur(15px);backdrop-filter:blur(15px);
+}
 
 .orbit-modal-panel{
   position:relative;z-index:1;   /* above the scrim */
@@ -807,7 +817,13 @@ html.modal-open,html.modal-open body{overflow:hidden}
      the type and icons scale with it so the content doesn't get lost. The
      16px inset is the minimum that still clears the rules' 15px overhang. */
   .orbit-modal{padding:16px}
-  .orbit-modal-panel{width:100%;padding:56px 24px 56px}
+  .orbit-modal-panel{
+    width:95%;
+    min-height:72vh;
+    padding:56px 24px 56px;
+    display:flex;flex-direction:column;
+    justify-content:center;align-items:center;
+  }
   .orbit-modal-content{gap:40px;width:100%}
   .orbit-modal-head{gap:4px;max-width:100%}
   .orbit-modal-head h2{font-size:28px}
@@ -819,6 +835,15 @@ html.modal-open,html.modal-open body{overflow:hidden}
   .orbit-modal .social-group:nth-child(2) .social-icon svg{height:70px;width:auto}
   .orbit-modal .social-group:nth-child(3) .social-icon svg{height:63px;width:auto}
   .orbit-modal .social-group:nth-child(4) .social-icon svg{height:58px;width:auto}
+}
+
+/* Short phones (an SE-sized 320x568 and the like): the taller panel would need
+   the modal to scroll by a few pixels, so trim the padding and rhythm until it
+   fits again. Top padding stays clear of the close X at 14px + 32px. */
+@media(max-width:768px) and (max-height:660px){
+  .orbit-modal-panel{min-height:0;padding:52px 20px 28px}
+  .orbit-modal-content{gap:28px}
+  .orbit-modal .social-grid{gap:36px}
 }
 </style>
 </head>
@@ -1649,7 +1674,12 @@ void main(){
   // The vertex shader samples texture2D(uTexture, pUV) to get luminance, which
   // drives BOTH gl_PointSize AND vBrightness — bright pixels = large bright stars,
   // dark pixels = tiny dim ones. No pre-baked brightness attributes needed.
-  const PORTRAIT_COUNT = isMobile ? 2400 : 8000;
+  // Mobile carried 2400, which — now that uSize is solved for a fixed
+  // luminance — came out as few, fat dots: bright enough, but coarse. More
+  // particles make each one SMALLER for the same brightness (size falls as
+  // sqrt(area/count)) and sample the source image more finely, so the picture
+  // reads instead of blobbing. Dots drop to ~69% of their diameter.
+  const PORTRAIT_COUNT = isMobile ? 5000 : 8000;
 
   // How bright a formed image LOOKS is its average luminance: the light its
   // particles lay down per unit of anchor area. That depends on the image's
