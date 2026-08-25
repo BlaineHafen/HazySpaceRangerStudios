@@ -43,6 +43,12 @@
 /* scroll-behavior must be auto: Lenis drives the scroll position
    programmatically every frame, and native smooth-scrolling would fight it */
 html{scroll-behavior:auto}
+/* Always reserve the scrollbar gutter. Locking the page behind the modal sets
+   overflow:hidden, and without a reserved gutter the viewport grows by the
+   scrollbar's width — which shifts centred content sideways, reflows the
+   sections vertically, AND resizes the fixed WebGL canvases, so the whole
+   starfield jumps. With the gutter stable, nothing moves. */
+html{scrollbar-gutter:stable}
 body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.9);overflow-x:hidden;min-height:100vh}
 
 /* ===================== PARTICLE CANVAS ===================== */
@@ -607,8 +613,20 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
 /* page scroll is frozen while the modal is up (Lenis is stopped in JS too) */
 html.modal-open,html.modal-open body{overflow:hidden}
 
+/* Everything behind the modal dims by 30% while it is open, and comes back
+   up on close. Doing it with one fixed scrim rather than a filter on each
+   section keeps it to a single composited layer, and leaves the canvases'
+   own opacity transitions alone. */
+.orbit-modal-scrim{
+  position:fixed;inset:0;z-index:0;
+  background:#000;
+  opacity:0;pointer-events:none;
+  transition:opacity .35s ease;
+}
+.orbit-modal.open .orbit-modal-scrim{opacity:.3}
+
 .orbit-modal-panel{
-  position:relative;
+  position:relative;z-index:1;   /* above the scrim */
   width:min(960px,100%);
   padding:80px;
 }
@@ -657,6 +675,15 @@ html.modal-open,html.modal-open body{overflow:hidden}
 .orbit-modal.open .orbit-modal-close{opacity:1;transition-delay:.18s,0s}
 .orbit-modal-close:hover,.orbit-modal-close:focus-visible{color:#fff}
 .orbit-modal-close svg{display:block;width:100%;height:100%}
+
+/* Mobile browsers paint a translucent blue box over a tapped control, and the
+   UA focus ring shows whenever the modal hands focus to the X on open — both
+   read as a stray rectangle around the button. Suppress the plain :focus ring
+   and keep a real one for :focus-visible, so keyboard users still see where
+   they are while a tap or a programmatic focus draws nothing. */
+.cta,.orbit-modal-close{-webkit-tap-highlight-color:transparent}
+.cta:focus,.orbit-modal-close:focus{outline:none}
+.cta:focus-visible,.orbit-modal-close:focus-visible{outline:2px solid #fff;outline-offset:3px}
 
 /* Social block: same markup and hover behaviour as the #crew section (it is
    cloned from there), only the icon scale differs — Figma halves them. */
@@ -774,20 +801,24 @@ html.modal-open,html.modal-open body{overflow:hidden}
   .footer-brand{padding:0 16px;gap:12px}
   .footer-brand img{height:23px}
   .footer-legal{font-size:10px}   /* Figma mobile: 10px */
-  /* Stay In Orbit modal — Figma mobile: 272x414 panel, 2x2 icons, no handles */
+  /* Stay In Orbit modal — 2x2 icons, no handles, as per the Figma mobile
+     frame. The panel itself runs wider and taller than Figma's 272x414 card
+     so it reads as a full overlay on a phone rather than a small centred box;
+     the type and icons scale with it so the content doesn't get lost. The
+     16px inset is the minimum that still clears the rules' 15px overhang. */
   .orbit-modal{padding:16px}
-  .orbit-modal-panel{width:min(272px,100%);padding:52px 20px 48px}
-  .orbit-modal-content{gap:28px}
-  .orbit-modal-head{gap:0;max-width:232px}
-  .orbit-modal-head h2{font-size:24px}
-  .orbit-modal-head p{font-size:14px}
-  .orbit-modal-close{top:12px;right:20px}
-  .orbit-modal .social-grid{width:min(232px,100%)}
-  .orbit-modal .social-icon{height:60px}
-  .orbit-modal .social-group:nth-child(1) .social-icon svg{height:60px;width:auto}
-  .orbit-modal .social-group:nth-child(2) .social-icon svg{height:60px;width:auto}
-  .orbit-modal .social-group:nth-child(3) .social-icon svg{height:54px;width:auto}
-  .orbit-modal .social-group:nth-child(4) .social-icon svg{height:50px;width:auto}
+  .orbit-modal-panel{width:100%;padding:56px 24px 56px}
+  .orbit-modal-content{gap:40px;width:100%}
+  .orbit-modal-head{gap:4px;max-width:100%}
+  .orbit-modal-head h2{font-size:28px}
+  .orbit-modal-head p{font-size:16px}
+  .orbit-modal-close{top:14px;right:16px}
+  .orbit-modal .social-grid{width:100%;max-width:296px;gap:48px}
+  .orbit-modal .social-icon{height:70px}
+  .orbit-modal .social-group:nth-child(1) .social-icon svg{height:70px;width:auto}
+  .orbit-modal .social-group:nth-child(2) .social-icon svg{height:70px;width:auto}
+  .orbit-modal .social-group:nth-child(3) .social-icon svg{height:63px;width:auto}
+  .orbit-modal .social-group:nth-child(4) .social-icon svg{height:58px;width:auto}
 }
 </style>
 </head>
@@ -996,6 +1027,7 @@ html.modal-open,html.modal-open body{overflow:hidden}
 <!-- Stay In Orbit modal — opened by every "Stay In Orbit" CTA -->
 <div class="orbit-modal" id="orbit-modal" role="dialog" aria-modal="true"
      aria-labelledby="orbit-modal-title" aria-hidden="true">
+  <div class="orbit-modal-scrim"></div>
   <div class="orbit-modal-panel">
     <!-- the four racing-stripe rules draw in around the panel on open -->
     <span class="orbit-rule orbit-rule-top"></span>
@@ -1444,6 +1476,16 @@ void main(){
       // beat longer, making the interaction readable even during scrolling.
       this.ctx.fillStyle = window.innerWidth < 768 ? 'rgba(0,0,0,0.055)' : 'rgba(0,0,0,0.08)';
       this.ctx.fillRect(0, 0, this.size, this.size);
+      // This texture is SQUARE, but both shaders map its UVs across the full
+      // viewport — u spans the width, v spans the height. So a circle drawn
+      // here arrives on screen stretched to the viewport's aspect, which is
+      // why the cursor's influence read as a wide oval. Squashing the splat by
+      // that same aspect lands it on screen as a circle. The squash is split
+      // evenly between the axes (1/sqrt and sqrt rather than 1 and 1/aspect)
+      // so the affected AREA stays what it is today — the field only changes
+      // shape, not size.
+      const aspect = Math.max(window.innerWidth, 1) / Math.max(window.innerHeight, 1);
+      const sx = 1 / Math.sqrt(aspect), sy = Math.sqrt(aspect);
       for (let i = this.trail.length - 1; i >= 0; i--) {
         const p = this.trail[i];
         p.age++;
@@ -1451,14 +1493,20 @@ void main(){
         const intensity = (1 - p.age / LIFE) * Math.max(p.force, 0.2) * (p.scale || 1);
         const rad = this.size * this.radiusFactor * Math.min(intensity, 1.0);
         const px = p.x * this.size, py = (1 - p.y) * this.size;
-        const g = this.ctx.createRadialGradient(px, py, 0, px, py, rad);
+        // drawn as a circle under the aspect squash, so gradient and path are
+        // distorted together and the falloff stays radial on screen
+        this.ctx.save();
+        this.ctx.translate(px, py);
+        this.ctx.scale(sx, sy);
+        const g = this.ctx.createRadialGradient(0, 0, 0, 0, 0, rad);
         g.addColorStop(0, `rgba(255,255,255,${Math.min(1, 0.95 * intensity)})`);
         g.addColorStop(0.4, `rgba(255,255,255,${Math.min(1, 0.45 * intensity)})`);
         g.addColorStop(1, 'rgba(255,255,255,0)');
         this.ctx.beginPath();
         this.ctx.fillStyle = g;
-        this.ctx.arc(px, py, rad, 0, Math.PI * 2);
+        this.ctx.arc(0, 0, rad, 0, Math.PI * 2);
         this.ctx.fill();
+        this.ctx.restore();
       }
       this.texture.needsUpdate = true;
     }
