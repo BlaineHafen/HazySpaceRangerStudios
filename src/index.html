@@ -323,6 +323,15 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
   color:#fff;
   max-width:435px;
 }
+/* The tracker overlay sits on the anchor itself, so it shares the ant's
+   coordinate space and needs no reprojection against the WebGL canvas. */
+.ant-hud{
+  position:absolute;inset:0;
+  width:100%;height:100%;
+  pointer-events:none;
+  z-index:2;
+}
+
 /* Particle anchor — the ant assembles here. In the flex row on desktop it
    sits to the right of the text column at the exact Figma dimensions. */
 .celestra-ant{
@@ -1396,19 +1405,12 @@ void main(){
   // World coords live in the document-anchored portrait canvas; convert to
   // viewport fraction (what the touch texture is drawn in) via the canvas's
   // current offset from the scroll position.
-  vec2 touchUV = vec2((displaced.x / uResolution.x) + 0.5,
-                      (uCanvasH * 0.5 - displaced.y - uViewOff) / uViewH);
-  // Formed images react STRONGLY to touch (the interactive-particles
-  // signature): particles under the finger scatter and brighten, then
-  // spring back as the trail fades.
-  float t = texture2D(uTouch, touchUV).r * (1.0 - f * 0.25);
-  displaced.x += cos(angle) * t * 32.0;
-  displaced.y += sin(angle) * t * 32.0;
+  // The cursor no longer pushes the formed images about — only the
+  // background starfield still answers the pointer.
 
   // Organic size breathing via snoise (Bruno's approach: noise shifts 1–3 range,
   // multiplied by per-pixel luminance so dark pixels stay truly tiny).
   float psize = (snoise(vec2(uTime * 0.3, pindex * 0.01)) + 2.0) * grey * uSize;
-  psize += t * uSize * 1.0;   // touched particles also swell for a sparkle pop
   // In-flight particles stay small and swell as they land — the swarm reads
   // as drifting stardust rather than streaking full-size points.
   psize *= mix(0.35, 1.0, ft);
@@ -1421,7 +1423,7 @@ void main(){
   // Brightness scales with each particle's own formation progress: parked
   // ring particles are fully dark (no visible clumps when the viewport sweeps
   // over them) and fade in as they fly to their target.
-  vBrightness = (grey * twinkle * 0.88 * ft + t * 1.3 * ft) * uBright;
+  vBrightness = grey * twinkle * 0.88 * ft * uBright;
 
   // Anti-flicker: the GPU only rasterizes a point if it covers a pixel
   // center, so sizes hovering around ~1px pop in and out as the snoise
@@ -1463,7 +1465,7 @@ attribute vec3 antTarget;   // (dx, dy, 0): offset from the ant's centre, in px
 attribute float angle;
 attribute vec2 pUV;
 
-uniform float uTime, uSize, uForm, uBright, uDepth, uFocal, uYaw;
+uniform float uTime, uSize, uForm, uBright, uDepth, uFocal, uYaw, uPitch, uTrail;
 uniform vec2  uCentre;
 uniform sampler2D uColour;
 uniform sampler2D uDepthMap;
@@ -1486,6 +1488,8 @@ void main(){
   float c = cos(uYaw), sn = sin(uYaw);
   vec3 local = vec3(antTarget.x, antTarget.y, z);
   local = vec3(local.x * c + local.z * sn, local.y, -local.x * sn + local.z * c);
+  float cp = cos(uPitch), sp = sin(uPitch);
+  local = vec3(local.x, local.y * cp - local.z * sp, local.y * sp + local.z * cp);
   float persp = uFocal / max(uFocal - local.z, 1.0);
   vec3 target = vec3(uCentre + local.xy * persp, 0.0);
 
@@ -1498,20 +1502,14 @@ void main(){
   path.y += sin(angle) * arc;
   vec3 displaced = path;
 
-  vec2 touchUV = vec2((displaced.x / uResolution.x) + 0.5,
-                      (uCanvasH * 0.5 - displaced.y - uViewOff) / uViewH);
-  float t = texture2D(uTouch, touchUV).r * (1.0 - f * 0.25);
-  displaced.x += cos(angle) * t * 32.0;
-  displaced.y += sin(angle) * t * 32.0;
-
   float breath = 0.88 + 0.24 * sin(uTime * 1.1 + pindex * 0.7);
   float psize = uSize * persp * (0.8 + 0.4 * seed) * breath;
   psize *= mix(0.35, 1.0, ft);
-  psize += t * uSize * 1.5;
 
-  // Nearer grains read slightly hotter, which is most of what sells the depth
-  vCol = col * uBright * ft * mix(0.82, 1.18, clamp(persp, 0.8, 1.2) * 2.5 - 1.5)
-       + vec3(t * 0.9 * ft);
+  // Nearer grains read slightly hotter, which is most of what sells the depth.
+  // uTrail dims the lagged copies that make up a streak.
+  vCol = col * uBright * uTrail * ft
+       * mix(0.82, 1.18, clamp(persp, 0.8, 1.2) * 2.5 - 1.5);
   float cover = clamp(psize / 1.2, 0.0, 1.0);
   vCol *= cover * cover;
 
@@ -2075,10 +2073,11 @@ void main(){
         uDepth:      { value: 90 },
         uFocal:      { value: 1200 },
         uYaw:        { value: 0 },
+        uPitch:      { value: 0 },
+        uTrail:      { value: 1 },
         uCentre:     { value: new THREE.Vector2(0, 0) },
         uColour:     { value: null },
         uDepthMap:   { value: null },
-        uTouch:      material.uniforms.uTouch,
         uResolution: material.uniforms.uResolution,
         uViewOff:    sharedViewOff,
         uViewH:      sharedViewH,
@@ -2096,10 +2095,100 @@ void main(){
     mesh.visible = false;
     scene2.add(mesh);
 
+    // Two lagged copies of the same cloud, sharing its geometry and textures,
+    // drawn dimmer and a few frames behind. While the ant turns they smear
+    // into streaks; standing still they're switched off entirely, so an idle
+    // ant costs no extra draw call.
+    const trails = [0.42, 0.20].map(fade => {
+      const tm = mat.clone();
+      tm.uniforms = Object.assign({}, mat.uniforms, {
+        uYaw:   { value: 0 },
+        uPitch: { value: 0 },
+        uTrail: { value: fade },
+      });
+      const p = new THREE.Points(ig, tm);
+      p.visible = false;
+      p.renderOrder = -1;
+      scene2.add(p);
+      return p;
+    });
+
     const el = document.getElementById(anchorId);
     let pts = null, colReady = false, depthReady = false, poolReady = false;
     let formed = false, fFrom = 0, fTarget = 0, fStart = 0;
     let lastArea = 0, lastPR = 0, subjectFrac = 0.2;
+
+    // ---- drag to turn the ant -------------------------------------------
+    // userYaw/userPitch are an offset ON TOP of the idle drift, so letting go
+    // doesn't snap: the throw carries on, decays, and the ant eases back to
+    // its own slow turn over a few seconds.
+    let userYaw = 0, userPitch = 0, yawVel = 0, pitchVel = 0;
+    let dragging = false, lastX = 0, lastY = 0, pointerId = null;
+    const trailYaw = [0, 0], trailPitch = [0, 0];
+
+    if (el) {
+      el.style.cursor = 'grab';
+      // pan-y keeps vertical scrolling working over the ant on a phone, so a
+      // horizontal drag turns it and a vertical one still scrolls the page
+      el.style.touchAction = 'pan-y';
+      el.addEventListener('pointerdown', (e) => {
+        dragging = true; pointerId = e.pointerId;
+        lastX = e.clientX; lastY = e.clientY;
+        yawVel = pitchVel = 0;
+        el.style.cursor = 'grabbing';
+        try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (!dragging || e.pointerId !== pointerId) return;
+        const dx = e.clientX - lastX, dy = e.clientY - lastY;
+        lastX = e.clientX; lastY = e.clientY;
+        yawVel = dx * 0.006; pitchVel = -dy * 0.005;
+        userYaw += yawVel;
+        userPitch = Math.max(-0.45, Math.min(0.45, userPitch + pitchVel));
+        e.preventDefault();
+      });
+      const end = (e) => {
+        if (!dragging || (e && e.pointerId !== pointerId)) return;
+        dragging = false; pointerId = null;
+        el.style.cursor = 'grab';
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+      el.addEventListener('lostpointercapture', end);
+    }
+
+    // ---- trackers --------------------------------------------------------
+    // A handful of points on the ant get a reticle, a readout of where they
+    // sit in the cloud, and faint links to their neighbours. Chosen by
+    // farthest-point sampling so they spread over the whole silhouette
+    // instead of clumping.
+    const HUD = { track: true, marks: true, links: true };
+    let feats = null, hud = null, hctx = null;
+
+    function pickFeatures(pool) {
+      const cand = [];
+      const step = Math.max(1, (pool.length / 1500) | 0);
+      for (let i = 0; i < pool.length; i += step) cand.push(pool[i]);
+      if (!cand.length) return [];
+      const out = [cand[(Math.random() * cand.length) | 0]];
+      while (out.length < 12 && out.length < cand.length) {
+        let best = null, bestD = -1;
+        for (const c of cand) {
+          let d = Infinity;
+          for (const o of out) {
+            const dx = c.u - o.u, dy = c.v - o.v;
+            const dd = dx * dx + dy * dy;
+            if (dd < d) d = dd;
+          }
+          if (d > bestD) { bestD = d; best = c; }
+        }
+        out.push(best);
+      }
+      return out.map((c, i) => ({
+        u: c.u, v: c.v,
+        label: String(i + 1).padStart(2, '0'),
+      }));
+    }
 
     const loader = new THREE.TextureLoader();
     mat.uniforms.uColour.value   = loader.load(colourSrc, () => { colReady = true; },
@@ -2134,6 +2223,19 @@ void main(){
       const n = Math.min(PC, pool.length);
       for (let k = 0; k < n; k++) { puv[k*2] = pool[k].u; puv[k*2+1] = pool[k].v; }
       puvAttr.needsUpdate = true;
+
+      feats = pickFeatures(pool);
+      for (const ft of feats) {
+        const fx = Math.min(c.width - 1, (ft.u * c.width) | 0);
+        const fy = Math.min(c.height - 1, (ft.v * c.height) | 0);
+        ft.z = d[(fy * c.width + fx) * 4] / 255;      // 0..1, same map the shader reads
+      }
+      if (el && !hud) {
+        hud = document.createElement('canvas');
+        hud.className = 'ant-hud';
+        el.appendChild(hud);
+        hctx = hud.getContext('2d');
+      }
       poolReady = true; lastArea = 0;
     };
     img.onerror = () => console.warn(depthSrc + ' canvas load failed');
@@ -2175,8 +2277,34 @@ void main(){
         mat.uniforms.uDepth.value = r.width * 0.18;   // depth slab, half-range
         mat.uniforms.uFocal.value = r.width * 2.2;
       }
-      // slow drift either side of straight on — the parallax is the point
-      mat.uniforms.uYaw.value = Math.sin(performance.now() * 0.00022) * 0.21;
+      // Idle drift plus whatever the viewer has thrown at it. Momentum carries
+      // after release, then the offset bleeds away and the ant returns to its
+      // own slow turn.
+      const drift = Math.sin(performance.now() * 0.00022) * 0.21;
+      if (!dragging) {
+        userYaw += yawVel; userPitch += pitchVel;
+        yawVel *= 0.90; pitchVel *= 0.90;
+        if (Math.abs(yawVel) < 1e-4) yawVel = 0;
+        if (Math.abs(pitchVel) < 1e-4) pitchVel = 0;
+        userYaw *= 0.995; userPitch *= 0.99;
+        userPitch = Math.max(-0.45, Math.min(0.45, userPitch));
+      }
+      const yaw = drift + userYaw, pitch = userPitch;
+      mat.uniforms.uYaw.value = yaw;
+      mat.uniforms.uPitch.value = pitch;
+
+      // lagged copies: the faster it turns, the further they fall behind
+      trailYaw[0]   += (yaw   - trailYaw[0])   * 0.35;
+      trailPitch[0] += (pitch - trailPitch[0]) * 0.35;
+      trailYaw[1]   += (trailYaw[0]   - trailYaw[1])   * 0.35;
+      trailPitch[1] += (trailPitch[0] - trailPitch[1]) * 0.35;
+      const smear = Math.abs(yaw - trailYaw[1]) + Math.abs(pitch - trailPitch[1]);
+      for (let i = 0; i < trails.length; i++) {
+        const t = trails[i];
+        t.visible = mesh.visible && smear > 0.004;
+        t.material.uniforms.uYaw.value   = trailYaw[i];
+        t.material.uniforms.uPitch.value = trailPitch[i];
+      }
 
       const inView = r.height > 0 && cy > 180 && cy < vh - 180;
       if (inView && !formed) {
@@ -2195,10 +2323,85 @@ void main(){
         u.value = fTarget;
       }
       mesh.visible = fTarget > 0 || u.value > 0.004;
+      if (!mesh.visible) for (const t of trails) t.visible = false;
+      drawHud(r, u.value, yaw, pitch);
       return u.value;
     }
 
-    const system = { update, retarget, isVisible: () => mesh.visible };
+    // Reticles, readouts and links, drawn on a 2D canvas laid over the anchor
+    // so it shares the ant's coordinate space exactly — no reprojecting
+    // against the document-anchored WebGL canvas.
+    function drawHud(r, form, yaw, pitch) {
+      if (!hud || !hctx || !feats) return;
+      const w = r.width, h = r.height;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (hud.width !== Math.round(w * dpr) || hud.height !== Math.round(h * dpr)) {
+        hud.width = Math.round(w * dpr); hud.height = Math.round(h * dpr);
+      }
+      hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      hctx.clearRect(0, 0, w, h);
+      if (form < 0.6) return;                       // only once the ant has landed
+      const a = Math.min(1, (form - 0.6) / 0.4);
+
+      const uD = mat.uniforms.uDepth.value, uF = mat.uniforms.uFocal.value;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const pos = feats.map(ft => {
+        const dx = (ft.u - 0.5) * w, dy0 = (0.5 - ft.v) * h;
+        const z = (ft.z - 0.5) * 2 * uD;
+        const lx = dx * cy + z * sy, lz0 = -dx * sy + z * cy;
+        const ly = dy0 * cp - lz0 * sp, lz = dy0 * sp + lz0 * cp;
+        const persp = uF / Math.max(uF - lz, 1);
+        return { x: w / 2 + lx * persp, y: h / 2 - ly * persp,
+                 nx: lx / (w / 2), ny: ly / (h / 2), nz: lz / Math.max(uD, 1),
+                 label: ft.label };
+      });
+
+      const sign = v => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(2);
+
+      if (HUD.links) {
+        hctx.strokeStyle = 'rgba(255,233,196,' + (0.16 * a).toFixed(3) + ')';
+        hctx.lineWidth = 1;
+        hctx.beginPath();
+        for (let i = 0; i < pos.length; i++) {
+          for (let j = i + 1; j < pos.length; j++) {
+            const dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y;
+            if (dx * dx + dy * dy > (w * 0.42) * (w * 0.42)) continue;
+            hctx.moveTo(pos[i].x, pos[i].y); hctx.lineTo(pos[j].x, pos[j].y);
+          }
+        }
+        hctx.stroke();
+      }
+
+      hctx.strokeStyle = 'rgba(255,233,196,' + (0.55 * a).toFixed(3) + ')';
+      hctx.fillStyle   = 'rgba(255,233,196,' + (0.62 * a).toFixed(3) + ')';
+      hctx.lineWidth = 1;
+      hctx.font = "9px 'Share Tech Mono', monospace";
+      hctx.textBaseline = 'middle';
+      const R = 7, L = 4;
+      for (const q of pos) {
+        if (HUD.track) {
+          hctx.beginPath();
+          // corner brackets rather than a full box — lighter over the grain
+          hctx.moveTo(q.x - R, q.y - R + L); hctx.lineTo(q.x - R, q.y - R); hctx.lineTo(q.x - R + L, q.y - R);
+          hctx.moveTo(q.x + R - L, q.y - R); hctx.lineTo(q.x + R, q.y - R); hctx.lineTo(q.x + R, q.y - R + L);
+          hctx.moveTo(q.x + R, q.y + R - L); hctx.lineTo(q.x + R, q.y + R); hctx.lineTo(q.x + R - L, q.y + R);
+          hctx.moveTo(q.x - R + L, q.y + R); hctx.lineTo(q.x - R, q.y + R); hctx.lineTo(q.x - R, q.y + R - L);
+          hctx.stroke();
+        }
+        if (HUD.marks) {
+          const txt = q.label + '  ' + sign(q.nx) + ' ' + sign(q.ny) + ' ' + sign(q.nz);
+          // flip the readout to the left of the reticle rather than let it
+          // run off the edge of the anchor
+          const tw = hctx.measureText(txt).width;
+          const left = q.x + R + 5 + tw > w - 2;
+          hctx.textAlign = left ? 'right' : 'left';
+          hctx.fillText(txt, left ? q.x - R - 5 : q.x + R + 5, q.y - R + 2);
+        }
+      }
+    }
+
+    const system = { update, retarget, isVisible: () => mesh.visible, hud: HUD };
     portraitSystems.push(system);
     return system;
   }
