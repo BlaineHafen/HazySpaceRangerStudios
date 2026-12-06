@@ -2142,21 +2142,26 @@ void main(){
     // shader so it follows resizes for free. Built as a handful of overlapping
     // clumps rather than one even ball, because evenly-scattered dust reads as
     // a sphere and real nebulae are lumpy.
-    const CLUMPS = 11;
+    const CLUMPS = 16;
     const clump = [];
     for (let c = 0; c < CLUMPS; c++) {
       const ca = Math.random() * Math.PI * 2;
       const cz = Math.random() * 2 - 1;
-      const cr = Math.sqrt(1 - cz * cz) * (0.28 + Math.random() * 0.55);
-      clump.push([Math.cos(ca) * cr, Math.sin(ca) * cr * 0.74, cz * 0.5]);
+      const cr = Math.sqrt(1 - cz * cz) * (0.30 + Math.random() * 0.95);
+      clump.push([Math.cos(ca) * cr, Math.sin(ca) * cr * 0.74, cz * 0.6]);
     }
     // sum of three uniforms ~ gaussian, so clumps fade out at their edges
-    const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.5;
+    const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.78;
     for (let i = 0; i < PC; i++) {
       const cl = clump[(Math.random() * CLUMPS) | 0];
-      pos[i*3]   = cl[0] + bell();
-      pos[i*3+1] = cl[1] + bell() * 0.82;
-      pos[i*3+2] = cl[2] + bell() * 0.7;
+      // A long radial tail: most grains sit near their clump, a few drift well
+      // clear of it. Without it the dust reads as a cotton ball with an edge,
+      // however lumpy the inside is — what makes something look dispersed is
+      // the stragglers out in the dark, not the spread of the core.
+      const far = 0.82 + Math.pow(Math.random(), 3) * 2.1;
+      pos[i*3]   = (cl[0] + bell()) * far;
+      pos[i*3+1] = (cl[1] + bell() * 0.82) * far;
+      pos[i*3+2] = (cl[2] + bell() * 0.7) * far;
       pidx[i] = Math.random() * 9999 + 1000;
       ang[i]  = Math.random() * Math.PI * 2;
       puv[i*2] = 0.5; puv[i*2+1] = 0.5;
@@ -2286,14 +2291,17 @@ void main(){
       for (let i = 0; i < pool.length; i += step) cand.push(pool[i]);
       if (!cand.length) return [];
       const out = [cand[(Math.random() * cand.length) | 0]];
-      // Each readout wants about 90x20px of clear anchor to itself, so go by
-      // how much room there actually is rather than by the device. The
-      // geometric mean of the sides, not the width: the planet is wide and
-      // shallow, and twelve readouts stacked in 142px of height on a phone
-      // land on top of each other.
+      // Each readout wants clear anchor to itself, so go by how much room
+      // there actually is. The geometric mean of the sides, not the width:
+      // the planet is wide and shallow, and counting by width alone stacked
+      // readouts on top of each other in 142px of height.
+      // A phone wants far fewer than the same anchor would on a desktop —
+      // the anchor shrinks but the text doesn't, so each readout eats a much
+      // bigger share of it.
       const ar = el ? el.getBoundingClientRect() : { width: 0, height: 0 };
-      const WANT = Math.max(3, Math.min(12,
-                   Math.round(Math.sqrt(ar.width * ar.height) / 50)));
+      const per = isMobile ? 95 : 50;          // px of anchor per readout
+      const WANT = Math.max(2, Math.min(isMobile ? 4 : 12,
+                   Math.round(Math.sqrt(ar.width * ar.height) / per)));
       while (out.length < WANT && out.length < cand.length) {
         let best = null, bestD = -1;
         for (const c of cand) {
