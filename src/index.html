@@ -1460,62 +1460,134 @@ void main(){
   // own centre: rotate the point cloud a few degrees either side of straight
   // on, divide x/y by distance, and scale the dot by the same factor. That
   // buys real parallax without touching the camera the other five rely on.
-  const antVertexShader = `
+  // The grains never leave: before they gather they drift here as a nebula.
+  // Both the grain pass and the streak pass include this chunk, so a streak
+  // can never wander off the grain it belongs to — the streak just samples
+  // the same path a little earlier in the gather.
+  const antPathChunk = `
 attribute float pindex;
-attribute vec3 offset;
+attribute vec3 offset;      // unit nebula cloud, scaled to the anchor by uNebR
 attribute vec3 antTarget;   // (dx, dy, 0): offset from the ant's centre, in px
 attribute float angle;
 attribute vec2 pUV;
 
 uniform float uTime, uSize, uForm, uBright, uDepth, uFocal, uYaw, uPitch, uTrail;
+uniform float uNebR, uNebDim;
 uniform vec2  uCentre;
 uniform sampler2D uColour;
 uniform sampler2D uDepthMap;
-uniform sampler2D uTouch;
 uniform vec2  uResolution;
-uniform float uViewOff, uViewH, uCanvasH;
 
 varying vec3 vCol;
+
+// yaw then pitch, about the cloud's own centre
+vec3 antSpin(vec3 v, float yaw, float pitch){
+  float c = cos(yaw), sn = sin(yaw);
+  v = vec3(v.x * c + v.z * sn, v.y, -v.x * sn + v.z * c);
+  float cp = cos(pitch), sp = sin(pitch);
+  return vec3(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+}
+
+// Where this grain is at a given point in the gather. pp comes back as the
+// perspective scale to size and tint it by, ft as the eased 0..1 progress.
+vec3 antPath(float form, float seed, float z, out float pp, out float ft){
+  float f = smoothstep(seed * 0.55, seed * 0.55 + 0.45, form);
+  ft = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  // --- gathered: its place on the ant ---
+  vec3 local = antSpin(vec3(antTarget.x, antTarget.y, z), uYaw, uPitch);
+  float persp = uFocal / max(uFocal - local.z, 1.0);
+  vec2 tgt2 = uCentre + local.xy * persp;
+  tgt2.x += sin(uTime * 0.7 + pindex) * 0.6;
+  tgt2.y += cos(uTime * 0.6 + pindex * 1.2) * 0.6;
+
+  // --- dust: floating in place, turning slowly, and with the drag too ---
+  vec3 nl = antSpin(offset * uNebR, uTime * 0.05 + uYaw, uPitch);
+  nl.x += sin(uTime * 0.21 + pindex * 0.9) * uNebR * 0.05;
+  nl.y += cos(uTime * 0.17 + pindex * 1.3) * uNebR * 0.05;
+  float nPersp = uFocal / max(uFocal - nl.z, 1.0);
+  vec2 neb2 = uCentre + nl.xy * nPersp;
+
+  pp = mix(nPersp, persp, ft);
+  vec2 pxy = mix(neb2, tgt2, ft);
+  // a sideways bulge mid-flight, so the gather curves instead of running
+  // dead straight from dust to ant
+  float arc = sin(f * 3.14159265) * uNebR * (0.10 + seed * 0.22);
+  pxy.x += cos(angle) * arc;
+  pxy.y += sin(angle) * arc;
+  return vec3(pxy, 0.0);
+}
+
+// Dust is the grain's own colour, cooled toward violet and well down; it
+// warms into the true colour as the ant gathers.
+vec3 antTone(vec3 col, float ft){
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  vec3 dust = mix(vec3(lum) * vec3(0.78, 0.60, 1.15), col, 0.30);
+  return mix(dust * uNebDim, col, ft);
+}
+
+float antSeed(float i){ return fract(sin(i * 12.9898) * 43758.5453); }
+
+// nearer grains read slightly hotter, which is most of what sells the depth
+float antDepthTint(float pp){ return mix(0.82, 1.18, clamp(pp, 0.8, 1.2) * 2.5 - 1.5); }
+`;
+
+  const antVertexShader = antPathChunk + `
+uniform sampler2D uTouch;
+uniform float uViewOff, uViewH, uCanvasH;
 
 void main(){
   vec2 uv = vec2(pUV.x, 1.0 - pUV.y);
   vec3 col = texture2D(uColour, uv).rgb;
   float dRaw = texture2D(uDepthMap, uv).r;
   float z = (dRaw - 0.5) * 2.0 * uDepth;   // centre the depth slab on the anchor plane
+  float seed = antSeed(pindex);
 
-  float seed = fract(sin(pindex * 12.9898) * 43758.5453);
-  float f = smoothstep(seed * 0.55, seed * 0.55 + 0.45, uForm);
-  float ft = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-
-  float c = cos(uYaw), sn = sin(uYaw);
-  vec3 local = vec3(antTarget.x, antTarget.y, z);
-  local = vec3(local.x * c + local.z * sn, local.y, -local.x * sn + local.z * c);
-  float cp = cos(uPitch), sp = sin(uPitch);
-  local = vec3(local.x, local.y * cp - local.z * sp, local.y * sp + local.z * cp);
-  float persp = uFocal / max(uFocal - local.z, 1.0);
-  vec3 target = vec3(uCentre + local.xy * persp, 0.0);
-
-  target.x += sin(uTime * 0.7 + pindex) * 0.6;
-  target.y += cos(uTime * 0.6 + pindex * 1.2) * 0.6;
-
-  vec3 path = mix(offset, target, ft);
-  float arc = sin(f * 3.14159265) * (35.0 + seed * 75.0);
-  path.x += cos(angle) * arc;
-  path.y += sin(angle) * arc;
-  vec3 displaced = path;
+  float pp, ft;
+  vec3 displaced = antPath(uForm, seed, z, pp, ft);
 
   float breath = 0.88 + 0.24 * sin(uTime * 1.1 + pindex * 0.7);
-  float psize = uSize * persp * (0.8 + 0.4 * seed) * breath;
-  psize *= mix(0.35, 1.0, ft);
+  float psize = uSize * pp * (0.8 + 0.4 * seed) * breath;
+  psize *= mix(1.30, 1.0, ft);             // dust grains read softer and larger
 
-  // Nearer grains read slightly hotter, which is most of what sells the depth.
-  // uTrail dims the lagged copies that make up a streak.
-  vCol = col * uBright * uTrail * ft
-       * mix(0.82, 1.18, clamp(persp, 0.8, 1.2) * 2.5 - 1.5);
+  // uTrail dims the lagged copies that make up the drag smear.
+  vCol = antTone(col, ft) * uBright * uTrail * antDepthTint(pp);
   float cover = clamp(psize / 1.2, 0.0, 1.0);
   vCol *= cover * cover;
 
   gl_PointSize = max(psize, 1.2);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+}`;
+
+  // Streaks on the grains that are travelling, drawn as one GL line per grain:
+  // the head sits at the grain, the tail a little earlier in the gather. When
+  // nothing is moving uTailSpan is 0, head meets tail, and the segment is
+  // degenerate — so the streaks cost nothing at rest and need no toggling.
+  const antTrailVertexShader = antPathChunk + `
+attribute float vEnd;        // 0 = head (on the grain), 1 = tail
+uniform float uTailSpan;     // signed: how far back in the gather the tail reaches
+uniform float uTrailFrac;    // fraction of grains that leave a streak
+uniform float uTrailBright;
+
+void main(){
+  vec2 uv = vec2(pUV.x, 1.0 - pUV.y);
+  vec3 col = texture2D(uColour, uv).rgb;
+  float dRaw = texture2D(uDepthMap, uv).r;
+  float z = (dRaw - 0.5) * 2.0 * uDepth;
+  float seed = antSeed(pindex);
+
+  // only some grains streak; the rest collapse to a zero-length segment and
+  // rasterize nothing
+  float keep = step(fract(sin(pindex * 78.233) * 24634.6345), uTrailFrac);
+
+  float pp, ft, pp2, ft2;
+  vec3 head = antPath(uForm, seed, z, pp, ft);
+  vec3 tail = antPath(uForm - uTailSpan, seed, z, pp2, ft2);
+  vec3 displaced = mix(head, tail, vEnd * keep);
+
+  vCol = antTone(col, ft) * uBright * uTrailBright * keep
+       * (1.0 - vEnd * 0.9) * antDepthTint(pp);
+
   gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
 }`;
 
@@ -1527,6 +1599,15 @@ void main(){
   float d = length(gl_PointCoord - 0.5);
   float a = smoothstep(0.5, 0.15, d);
   gl_FragColor = vec4(vCol * a, a);
+}`;
+
+  // Lines have no gl_PointCoord: coverage is 1 along the segment, so the
+  // colour is already premultiplied and alpha tracks its brightness.
+  const antTrailFragmentShader = `
+varying vec3 vCol;
+void main(){
+  float a = clamp(max(max(vCol.r, vCol.g), vCol.b), 0.0, 1.0);
+  gl_FragColor = vec4(vCol, a);
 }`;
 
   // --- Touch Texture ---
@@ -2043,11 +2124,25 @@ void main(){
     const ang  = new Float32Array(PC);
     const puv  = new Float32Array(PC * 2);
 
-    const offR = Math.hypot(CW / 2, Math.max(P2H, window.innerHeight * 2) / 2);
+    // The resting cloud: a UNIT nebula, scaled to the anchor by uNebR in the
+    // shader so it follows resizes for free. Built as a handful of overlapping
+    // clumps rather than one even ball, because evenly-scattered dust reads as
+    // a sphere and real nebulae are lumpy.
+    const CLUMPS = 11;
+    const clump = [];
+    for (let c = 0; c < CLUMPS; c++) {
+      const ca = Math.random() * Math.PI * 2;
+      const cz = Math.random() * 2 - 1;
+      const cr = Math.sqrt(1 - cz * cz) * (0.28 + Math.random() * 0.55);
+      clump.push([Math.cos(ca) * cr, Math.sin(ca) * cr * 0.74, cz * 0.5]);
+    }
+    // sum of three uniforms ~ gaussian, so clumps fade out at their edges
+    const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.5;
     for (let i = 0; i < PC; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const d = offR * (0.45 + Math.random() * 0.35);
-      pos[i*3] = Math.cos(a) * d; pos[i*3+1] = Math.sin(a) * d;
+      const cl = clump[(Math.random() * CLUMPS) | 0];
+      pos[i*3]   = cl[0] + bell();
+      pos[i*3+1] = cl[1] + bell() * 0.82;
+      pos[i*3+2] = cl[2] + bell() * 0.7;
       pidx[i] = Math.random() * 9999 + 1000;
       ang[i]  = Math.random() * Math.PI * 2;
       puv[i*2] = 0.5; puv[i*2+1] = 0.5;
@@ -2077,6 +2172,8 @@ void main(){
         uYaw:        { value: 0 },
         uPitch:      { value: 0 },
         uTrail:      { value: 1 },
+        uNebR:       { value: 260 },   // nebula radius in px, set from the anchor
+        uNebDim:     { value: 0.52 },  // how far down the dust sits vs the ant
         uCentre:     { value: new THREE.Vector2(0, 0) },
         uColour:     { value: null },
         uDepthMap:   { value: null },
@@ -2115,10 +2212,50 @@ void main(){
       return p;
     });
 
+    // Streaks on the grains that are travelling — Gather's "sand that is
+    // leaving". One GL line per grain, head on the grain and tail a little
+    // earlier in the gather, so they appear while the ant forms or scatters
+    // and vanish on their own once it settles.
+    const lineBase = new THREE.BufferGeometry();
+    lineBase.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    lineBase.setAttribute('vEnd',     new THREE.BufferAttribute(new Float32Array([0, 1]), 1));
+    const lig = new THREE.InstancedBufferGeometry();
+    lig.attributes.position = lineBase.attributes.position;
+    lig.attributes.vEnd     = lineBase.attributes.vEnd;
+    // the same instanced buffers the grains use, so the streaks track them
+    lig.setAttribute('offset',    ig.attributes.offset);
+    lig.setAttribute('antTarget', tgtAttr);
+    lig.setAttribute('pindex',    ig.attributes.pindex);
+    lig.setAttribute('angle',     ig.attributes.angle);
+    lig.setAttribute('pUV',       puvAttr);
+    lig.instanceCount = PC;
+
+    const lineMat = new THREE.ShaderMaterial({
+      vertexShader:   antTrailVertexShader,
+      fragmentShader: antTrailFragmentShader,
+      uniforms: Object.assign({}, mat.uniforms, {
+        uTailSpan:    { value: 0 },
+        uTrailFrac:   { value: isMobile ? 0.22 : 0.34 },
+        uTrailBright: { value: 0.62 },
+      }),
+      transparent: true,
+      depthTest:   false,
+      blending:     THREE.CustomBlending,
+      blendSrc:     THREE.OneFactor,
+      blendDst:     THREE.OneFactor,
+      blendEquation: THREE.AddEquation,
+    });
+    const streaks = new THREE.LineSegments(lig, lineMat);
+    streaks.frustumCulled = false;
+    streaks.visible = false;
+    streaks.renderOrder = -2;
+    scene2.add(streaks);
+
     const el = document.getElementById(anchorId);
     let pts = null, colReady = false, depthReady = false, poolReady = false;
     let formed = false, fFrom = 0, fTarget = 0, fStart = 0;
     let lastArea = 0, lastPR = 0, subjectFrac = 0.2;
+    let prevForm = 0, prevT = 0, tailSpan = 0;
 
     // ---- drag to turn the ant -------------------------------------------
     // userYaw/userPitch are an offset ON TOP of the idle drift, so letting go
@@ -2278,6 +2415,7 @@ void main(){
         mat.uniforms.uSize.value = pr * 1.6 * Math.sqrt(subjectFrac * area / PC);
         mat.uniforms.uDepth.value = r.width * 0.18;   // depth slab, half-range
         mat.uniforms.uFocal.value = r.width * 2.2;
+        mat.uniforms.uNebR.value  = r.width * 0.46;   // dust spreads wider than the ant
       }
       // Idle drift plus whatever the viewer has thrown at it. Momentum carries
       // after release, then the offset bleeds away and the ant returns to its
@@ -2308,6 +2446,18 @@ void main(){
         t.material.uniforms.uPitch.value = trailPitch[i];
       }
 
+      // The dust is on screen long before the ant gathers, so the shared
+      // canvas has to be over the anchor by then — not just once it centres.
+      // The nearest portrait is a clear canvas-height away, so claiming it
+      // here can't tug it off one of them.
+      const near = r.height > 0 && r.bottom > -vh * 0.2 && r.top < vh * 1.2;
+      if (near) {
+        const docTop = r.top + window.scrollY;
+        if (docTop < canvas2Top + 100 || docTop + r.height > canvas2Top + P2H - 100) {
+          placeCanvas2(docTop + r.height / 2);
+        }
+      }
+
       const inView = r.height > 0 && cy > 180 && cy < vh - 180;
       if (inView && !formed) {
         formed = true; fFrom = mat.uniforms.uForm.value; fTarget = 1; fStart = performance.now();
@@ -2324,8 +2474,25 @@ void main(){
       } else {
         u.value = fTarget;
       }
-      mesh.visible = fTarget > 0 || u.value > 0.004;
+
+      // How far back a streak reaches: how fast the gather is moving, in
+      // form-units per second, times a fixed slice of time. Measured against
+      // the clock rather than the frame, so the streaks are the same length
+      // at 30fps as at 60. The sign flips on scatter, so a streak always
+      // trails BEHIND the grain rather than running ahead of it.
+      const nowT = performance.now();
+      const dt = prevT ? Math.min(0.1, Math.max(1 / 240, (nowT - prevT) / 1000)) : 1 / 60;
+      const rate = (u.value - prevForm) / dt;
+      prevT = nowT; prevForm = u.value;
+      const want = Math.max(-0.1, Math.min(0.1, rate * 0.085));
+      tailSpan += (want - tailSpan) * 0.4;
+      lineMat.uniforms.uTailSpan.value = tailSpan;
+
+      // The nebula never goes away while the anchor is anywhere near the
+      // viewport; only distance switches it off.
+      mesh.visible = near || fTarget > 0 || u.value > 0.004;
       if (!mesh.visible) for (const t of trails) t.visible = false;
+      streaks.visible = mesh.visible && Math.abs(tailSpan) > 0.0012;
       drawHud(r, u.value, yaw, pitch);
       return u.value;
     }
