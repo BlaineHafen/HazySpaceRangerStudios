@@ -341,7 +341,9 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
   aspect-ratio:798 / 766;
   width:auto;
   z-index:1;
-  pointer-events:none;
+  /* must accept pointer events: this box is the drag target that turns the
+     ant. touch-action is set in JS so a vertical swipe still scrolls. */
+  pointer-events:auto;
 }
 
 /* Mobile-only marquee CTA — Figma has no hero CTA on desktop. Inherits the
