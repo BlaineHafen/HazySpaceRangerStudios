@@ -401,6 +401,10 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
   width:300px;height:300px;
   pointer-events:none;flex-shrink:0;
 }
+/* Anchors that host a colour+depth cloud: they position the tracker overlay
+   and must take pointer events, because the drag that turns the cloud lands
+   on the anchor itself. */
+.cloud-anchor{position:relative;pointer-events:auto}
 .team-member-name{
   font-family:'Anta',sans-serif;
   font-size:32px;
@@ -979,7 +983,7 @@ html.modal-open,html.modal-open body{overflow:hidden}
       <div class="team-member-title">Flight Director, Digital Games Lead, &amp; Honorary Astronaut</div>
     </div>
     <div class="team-member">
-      <div class="portrait-anchor" id="portrait-donnovan"></div>
+      <div class="portrait-anchor cloud-anchor" id="portrait-donnovan"></div>
       <div class="team-member-name">Donnovan Mount</div>
       <div class="team-member-title">Lead Game Designer, Audio Producer, &amp; Awarded Magician</div>
     </div>
@@ -1473,10 +1477,6 @@ attribute vec2 pUV;
 
 uniform float uTime, uSize, uForm, uBright, uDepth, uFocal, uYaw, uPitch, uTrail;
 uniform float uNebR, uNebDim;
-uniform vec2  uWind;        // which way the grains blow off the ant
-uniform float uWindFrac;    // how many of them ever lift
-uniform float uWindDist;    // how far one travels before it is gone
-uniform float uWindRate;    // cycles per second
 uniform vec2  uCentre;
 uniform sampler2D uColour;
 uniform sampler2D uDepthMap;
@@ -1494,10 +1494,7 @@ vec3 antSpin(vec3 v, float yaw, float pitch){
 
 // Where this grain is at a given point in the gather. pp comes back as the
 // perspective scale to size and tint it by, ft as the eased 0..1 progress.
-// The back argument is how many seconds earlier to sample, which is what
-// lets a streak show where its grain has just been.
-vec3 antPath(float form, float back, float seed, float z,
-             out float pp, out float ft, out float fade){
+vec3 antPath(float form, float seed, float z, out float pp, out float ft){
   float f = smoothstep(seed * 0.55, seed * 0.55 + 0.45, form);
   ft = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 
@@ -1523,20 +1520,6 @@ vec3 antPath(float form, float back, float seed, float z,
   pxy.x += cos(angle) * arc;
   pxy.y += sin(angle) * arc;
 
-  // --- wind ---------------------------------------------------------------
-  // A few grains lift off the gathered ant and stream away, fading out, then
-  // begin again from home. These are the ones that leave tracers, and because
-  // the wind never stops the tracers are always there — the gather is not the
-  // only time anything moves. Dust doesn't blow: the lift is scaled by ft.
-  float lift = step(fract(sin(pindex * 45.117) * 7919.13), uWindFrac) * ft;
-  // clamped rather than wrapped, so a tail sampled before the grain left home
-  // sits AT home instead of leaping to the far end of the previous cycle
-  float cyc = max(0.0, fract(uTime * uWindRate + seed * 7.13) - back * uWindRate);
-  // A small spread only — enough that the grains aren't marching in lockstep,
-  // not enough to break the one direction. 0.12 is about 7 degrees either way.
-  vec2 wdir = normalize(uWind + vec2(cos(angle), sin(angle)) * 0.12);
-  pxy += wdir * (cyc * uWindDist) * lift;
-  fade = mix(1.0, smoothstep(0.0, 0.06, cyc) * (1.0 - smoothstep(0.4, 1.0, cyc)), lift);
   return vec3(pxy, 0.0);
 }
 
@@ -1565,52 +1548,19 @@ void main(){
   float z = (dRaw - 0.5) * 2.0 * uDepth;   // centre the depth slab on the anchor plane
   float seed = antSeed(pindex);
 
-  float pp, ft, fade;
-  vec3 displaced = antPath(uForm, 0.0, seed, z, pp, ft, fade);
+  float pp, ft;
+  vec3 displaced = antPath(uForm, seed, z, pp, ft);
 
   float breath = 0.88 + 0.24 * sin(uTime * 1.1 + pindex * 0.7);
   float psize = uSize * pp * (0.8 + 0.4 * seed) * breath;
   psize *= mix(1.30, 1.0, ft);             // dust grains read softer and larger
 
   // uTrail dims the lagged copies that make up the drag smear.
-  vCol = antTone(col, ft) * uBright * uTrail * fade * antDepthTint(pp);
+  vCol = antTone(col, ft) * uBright * uTrail * antDepthTint(pp);
   float cover = clamp(psize / 1.2, 0.0, 1.0);
   vCol *= cover * cover;
 
   gl_PointSize = max(psize, 1.2);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
-}`;
-
-  // Streaks on the grains that are travelling, drawn as one GL line per grain:
-  // the head sits at the grain, the tail a little earlier in the gather. When
-  // nothing is moving uTailSpan is 0, head meets tail, and the segment is
-  // degenerate — so the streaks cost nothing at rest and need no toggling.
-  const antTrailVertexShader = antPathChunk + `
-attribute float vEnd;        // 0 = head (on the grain), 1 = tail
-uniform float uTailSpan;     // signed: how far back in the gather the tail reaches
-uniform float uTailTime;     // seconds back the tail reaches, for grains on the wind
-uniform float uTrailFrac;    // fraction of grains that leave a streak
-uniform float uTrailBright;
-
-void main(){
-  vec2 uv = vec2(pUV.x, 1.0 - pUV.y);
-  vec3 col = texture2D(uColour, uv).rgb;
-  float dRaw = texture2D(uDepthMap, uv).r;
-  float z = (dRaw - 0.5) * 2.0 * uDepth;
-  float seed = antSeed(pindex);
-
-  // only some grains streak; the rest collapse to a zero-length segment and
-  // rasterize nothing
-  float keep = step(fract(sin(pindex * 78.233) * 24634.6345), uTrailFrac);
-
-  float pp, ft, fade, pp2, ft2, fade2;
-  vec3 head = antPath(uForm,             0.0,       seed, z, pp,  ft,  fade);
-  vec3 tail = antPath(uForm - uTailSpan, uTailTime, seed, z, pp2, ft2, fade2);
-  vec3 displaced = mix(head, tail, vEnd * keep);
-
-  vCol = antTone(col, ft) * uBright * uTrailBright * keep * fade
-       * (1.0 - vEnd * 0.9) * antDepthTint(pp);
-
   gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
 }`;
 
@@ -1624,14 +1574,6 @@ void main(){
   gl_FragColor = vec4(vCol * a, a);
 }`;
 
-  // Lines have no gl_PointCoord: coverage is 1 along the segment, so the
-  // colour is already premultiplied and alpha tracks its brightness.
-  const antTrailFragmentShader = `
-varying vec3 vCol;
-void main(){
-  float a = clamp(max(max(vCol.r, vCol.g), vCol.b), 0.0, 1.0);
-  gl_FragColor = vec4(vCol, a);
-}`;
 
   // --- Touch Texture ---
   class TouchTexture {
@@ -2139,8 +2081,11 @@ void main(){
   // Depth Anything V2; nothing is fetched at runtime.
   const ANT_COUNT = isMobile ? 18000 : 50000;
 
-  function createAnt(colourSrc, depthSrc, anchorId) {
-    const PC = ANT_COUNT;
+  // bright: additive grains blow out on a light subject, so each cloud is
+  // scaled by its own mean luminance against the ant's (0.25). A subject
+  // twice as bright needs half the brightness to read the same.
+  function createAnt(colourSrc, depthSrc, anchorId, count, bright) {
+    const PC = count || ANT_COUNT;
     const pos  = new Float32Array(PC * 3);
     const tgt  = new Float32Array(PC * 3);
     const pidx = new Float32Array(PC);
@@ -2189,7 +2134,7 @@ void main(){
         uTime:       material.uniforms.uTime,
         uSize:       { value: 2.0 },
         uForm:       { value: 0 },
-        uBright:     { value: 1.35 },
+        uBright:     { value: bright || 1.35 },
         uDepth:      { value: 90 },
         uFocal:      { value: 1200 },
         uYaw:        { value: 0 },
@@ -2197,10 +2142,6 @@ void main(){
         uTrail:      { value: 1 },
         uNebR:       { value: 260 },   // nebula radius in px, set from the anchor
         uNebDim:     { value: 0.52 },  // how far down the dust sits vs the ant
-        uWind:       { value: new THREE.Vector2(0.5, 0.86) },  // up and to the right
-        uWindFrac:   { value: 0.035 }, // ~3.5% of grains are on the wind at a time
-        uWindDist:   { value: 62 },    // px travelled per cycle, set from the anchor
-        uWindRate:   { value: 0.5 },   // ~2s from lifting off to gone
         uCentre:     { value: new THREE.Vector2(0, 0) },
         uColour:     { value: null },
         uDepthMap:   { value: null },
@@ -2239,51 +2180,10 @@ void main(){
       return p;
     });
 
-    // Streaks on the grains that are travelling — Gather's "sand that is
-    // leaving". One GL line per grain, head on the grain and tail a little
-    // earlier in the gather, so they appear while the ant forms or scatters
-    // and vanish on their own once it settles.
-    const lineBase = new THREE.BufferGeometry();
-    lineBase.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-    lineBase.setAttribute('vEnd',     new THREE.BufferAttribute(new Float32Array([0, 1]), 1));
-    const lig = new THREE.InstancedBufferGeometry();
-    lig.attributes.position = lineBase.attributes.position;
-    lig.attributes.vEnd     = lineBase.attributes.vEnd;
-    // the same instanced buffers the grains use, so the streaks track them
-    lig.setAttribute('offset',    ig.attributes.offset);
-    lig.setAttribute('antTarget', tgtAttr);
-    lig.setAttribute('pindex',    ig.attributes.pindex);
-    lig.setAttribute('angle',     ig.attributes.angle);
-    lig.setAttribute('pUV',       puvAttr);
-    lig.instanceCount = PC;
-
-    const lineMat = new THREE.ShaderMaterial({
-      vertexShader:   antTrailVertexShader,
-      fragmentShader: antTrailFragmentShader,
-      uniforms: Object.assign({}, mat.uniforms, {
-        uTailSpan:    { value: 0 },
-        uTailTime:    { value: 0.22 },    // ~7px of tracer at the wind's speed
-        uTrailFrac:   { value: isMobile ? 0.3 : 0.45 },
-        uTrailBright: { value: 0.32 },
-      }),
-      transparent: true,
-      depthTest:   false,
-      blending:     THREE.CustomBlending,
-      blendSrc:     THREE.OneFactor,
-      blendDst:     THREE.OneFactor,
-      blendEquation: THREE.AddEquation,
-    });
-    const streaks = new THREE.LineSegments(lig, lineMat);
-    streaks.frustumCulled = false;
-    streaks.visible = false;
-    streaks.renderOrder = -2;
-    scene2.add(streaks);
-
     const el = document.getElementById(anchorId);
     let pts = null, colReady = false, depthReady = false, poolReady = false;
     let formed = false, fFrom = 0, fTarget = 0, fStart = 0;
     let lastArea = 0, lastPR = 0, subjectFrac = 0.2;
-    let prevForm = 0, prevT = 0, tailSpan = 0;
 
     // ---- drag to turn the ant -------------------------------------------
     // userYaw/userPitch are an offset ON TOP of the idle drift, so letting go
@@ -2338,7 +2238,10 @@ void main(){
       for (let i = 0; i < pool.length; i += step) cand.push(pool[i]);
       if (!cand.length) return [];
       const out = [cand[(Math.random() * cand.length) | 0]];
-      const WANT = isMobile ? 6 : 12;   // readouts crowd a narrow anchor
+      // Readouts crowd a narrow anchor, so go by how much room there
+      // actually is rather than by the device.
+      const aw = el ? el.getBoundingClientRect().width : 0;
+      const WANT = aw > 420 ? 12 : 6;
       while (out.length < WANT && out.length < cand.length) {
         let best = null, bestD = -1;
         for (const c of cand) {
@@ -2445,9 +2348,6 @@ void main(){
         mat.uniforms.uDepth.value = r.width * 0.18;   // depth slab, half-range
         mat.uniforms.uFocal.value = r.width * 2.2;
         mat.uniforms.uNebR.value  = r.width * 0.46;   // dust spreads wider than the ant
-        // Speed is uWindDist * uWindRate, so holding the rate and quartering
-        // the distance quarters how fast a grain drifts as well as how far.
-        mat.uniforms.uWindDist.value = r.width * 0.1125;
       }
       // Idle drift plus whatever the viewer has thrown at it. Momentum carries
       // after release, then the offset bleeds away and the ant returns to its
@@ -2478,17 +2378,17 @@ void main(){
         t.material.uniforms.uPitch.value = trailPitch[i];
       }
 
-      // The dust is on screen long before the ant gathers, so the shared
+      // The dust is on screen long before the cloud gathers, so the shared
       // canvas has to be over the anchor by then — not just once it centres.
-      // The nearest portrait is a clear canvas-height away, so claiming it
-      // here can't tug it off one of them.
+      // But several of these can share one canvas-height, so only claim it
+      // when the anchor genuinely isn't covered and its middle is on screen;
+      // otherwise two neighbours tug it back and forth every frame.
       const near = r.height > 0 && r.bottom > -vh * 0.2 && r.top < vh * 1.2;
-      if (near) {
-        const docTop = r.top + window.scrollY;
-        if (docTop < canvas2Top + 100 || docTop + r.height > canvas2Top + P2H - 100) {
-          placeCanvas2(docTop + r.height / 2);
-        }
-      }
+      const docTop = r.top + window.scrollY;
+      const covered = r.height > 0 &&
+                      docTop > canvas2Top - 50 &&
+                      docTop + r.height < canvas2Top + P2H + 50;
+      if (!covered && cy > 0 && cy < vh) placeCanvas2(docTop + r.height / 2);
 
       const inView = r.height > 0 && cy > 180 && cy < vh - 180;
       if (inView && !formed) {
@@ -2507,26 +2407,11 @@ void main(){
         u.value = fTarget;
       }
 
-      // How far back a streak reaches: how fast the gather is moving, in
-      // form-units per second, times a fixed slice of time. Measured against
-      // the clock rather than the frame, so the streaks are the same length
-      // at 30fps as at 60. The sign flips on scatter, so a streak always
-      // trails BEHIND the grain rather than running ahead of it.
-      const nowT = performance.now();
-      const dt = prevT ? Math.min(0.1, Math.max(1 / 240, (nowT - prevT) / 1000)) : 1 / 60;
-      const rate = (u.value - prevForm) / dt;
-      prevT = nowT; prevForm = u.value;
-      const want = Math.max(-0.1, Math.min(0.1, rate * 0.085));
-      tailSpan += (want - tailSpan) * 0.4;
-      lineMat.uniforms.uTailSpan.value = tailSpan;
 
       // The nebula never goes away while the anchor is anywhere near the
-      // viewport; only distance switches it off.
-      mesh.visible = near || fTarget > 0 || u.value > 0.004;
+      // viewport — but it can only be drawn where the canvas reaches.
+      mesh.visible = (covered || fTarget > 0) && (near || u.value > 0.004);
       if (!mesh.visible) for (const t of trails) t.visible = false;
-      // The wind never stops, so once the ant is gathered the tracers are
-      // always running; the gather itself adds its own streaks on top.
-      streaks.visible = mesh.visible && (u.value > 0.05 || Math.abs(tailSpan) > 0.0012);
       drawHud(r, u.value, yaw, pitch);
       return u.value;
     }
@@ -2612,7 +2497,9 @@ void main(){
   const portraitUpdaters = [
     createAnt('assets/ant-colour.webp?v=1', 'assets/ant-depth.webp?v=1', 'celestra-ant'),
     createPortrait('assets/team-blaine.webp?v=6',   'portrait-blaine'),
-    createPortrait('assets/team-donnovan.webp?v=6', 'portrait-donnovan'),
+    // mean luminance 0.60 against the ant's 0.25, so 1.35 * (0.25/0.60)
+    createAnt('assets/donnovan-colour.webp?v=1', 'assets/donnovan-depth.webp?v=1',
+              'portrait-donnovan', isMobile ? 9000 : 16000, 0.56),
     createPortrait('assets/team-pete.webp?v=6',     'portrait-pete'),
     createPortrait('assets/planet.webp?v=6',        'portrait-planet'),
     createPortrait('assets/out-there.webp?v=6',     'portrait-outthere'),
