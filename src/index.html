@@ -2199,7 +2199,7 @@ void main(){
         uNebDim:     { value: 0.52 },  // how far down the dust sits vs the ant
         uWind:       { value: new THREE.Vector2(0.5, 0.86) },  // up and to the right
         uWindFrac:   { value: 0.035 }, // ~3.5% of grains are on the wind at a time
-        uWindDist:   { value: 250 },   // px travelled per cycle, set from the anchor
+        uWindDist:   { value: 62 },    // px travelled per cycle, set from the anchor
         uWindRate:   { value: 0.5 },   // ~2s from lifting off to gone
         uCentre:     { value: new THREE.Vector2(0, 0) },
         uColour:     { value: null },
@@ -2262,7 +2262,7 @@ void main(){
       fragmentShader: antTrailFragmentShader,
       uniforms: Object.assign({}, mat.uniforms, {
         uTailSpan:    { value: 0 },
-        uTailTime:    { value: 0.055 },   // ~7px of tracer at the wind's speed
+        uTailTime:    { value: 0.22 },    // ~7px of tracer at the wind's speed
         uTrailFrac:   { value: isMobile ? 0.3 : 0.45 },
         uTrailBright: { value: 0.32 },
       }),
@@ -2445,7 +2445,9 @@ void main(){
         mat.uniforms.uDepth.value = r.width * 0.18;   // depth slab, half-range
         mat.uniforms.uFocal.value = r.width * 2.2;
         mat.uniforms.uNebR.value  = r.width * 0.46;   // dust spreads wider than the ant
-        mat.uniforms.uWindDist.value = r.width * 0.45;
+        // Speed is uWindDist * uWindRate, so holding the rate and quartering
+        // the distance quarters how fast a grain drifts as well as how far.
+        mat.uniforms.uWindDist.value = r.width * 0.1125;
       }
       // Idle drift plus whatever the viewer has thrown at it. Momentum carries
       // after release, then the offset bleeds away and the ant returns to its
