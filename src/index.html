@@ -978,7 +978,7 @@ html.modal-open,html.modal-open body{overflow:hidden}
   <h2>The Team</h2>
   <div class="team-grid">
     <div class="team-member">
-      <div class="portrait-anchor" id="portrait-blaine"></div>
+      <div class="portrait-anchor cloud-anchor" id="portrait-blaine"></div>
       <div class="team-member-name">Blaine Hafen</div>
       <div class="team-member-title">Flight Director, Digital Games Lead, &amp; Honorary Astronaut</div>
     </div>
@@ -988,7 +988,7 @@ html.modal-open,html.modal-open body{overflow:hidden}
       <div class="team-member-title">Lead Game Designer, Audio Producer, &amp; Awarded Magician</div>
     </div>
     <div class="team-member">
-      <div class="portrait-anchor" id="portrait-pete"></div>
+      <div class="portrait-anchor cloud-anchor" id="portrait-pete"></div>
       <div class="team-member-name">Pete Ziegel</div>
       <div class="team-member-title">Creative Lead, Visual Producer, &amp; Certified Rockstar</div>
     </div>
@@ -1715,7 +1715,7 @@ void main(){
 
   // Where the portrait canvas currently sits in the document, and shared
   // uniforms that map world coords back to viewport space for the touch glow.
-  let canvas2Top = 0, canvas2CenterDoc = -1;
+  let canvas2Top = 0, canvas2CenterDoc = -1, placed = false;
   const sharedViewOff = { value: 0 };                       // scrollY - canvas2Top
   const sharedViewH   = { value: window.innerHeight };
   const sharedCanvasH = { value: P2H };
@@ -1730,7 +1730,8 @@ void main(){
     // Re-read the canvas size lazily: if the page initialized before layout
     // settled (zero-height canvas), pick up the real size now.
     const h2 = canvas2.clientHeight || window.innerHeight * 2;
-    if (h2 !== P2H) {
+    const resized = h2 !== P2H;
+    if (resized) {
       P2H = h2;
       renderer2.setSize(canvas2.clientWidth || CW, P2H, false);
       camera2.top = P2H / 2; camera2.bottom = -P2H / 2;
@@ -1738,9 +1739,37 @@ void main(){
       sharedCanvasH.value = P2H;
     }
     const maxTop = Math.max(0, document.documentElement.scrollHeight - P2H);
-    canvas2Top = Math.min(Math.max(0, centerDocY - P2H / 2), maxTop);
+    const top = Math.min(Math.max(0, centerDocY - P2H / 2), maxTop);
+    // Nothing moved and nothing resized, so every system's targets already
+    // hold: skip the retarget rather than rewrite every particle. A standing
+    // claim that can't be satisfied (anchors spanning more than the canvas)
+    // would otherwise do that work every frame.
+    if (placed && top === canvas2Top && !resized) return;
+    placed = true;
+    canvas2Top = top;
     canvas2.style.transform = 'translateY(' + canvas2Top + 'px)';
     for (const s of portraitSystems) s.retarget();
+  }
+
+  // ---- who gets the shared canvas -------------------------------------
+  // Several clouds can be near the viewport at once — the three founders sit
+  // in one row — and there is only one canvas to go round. Letting each
+  // anchor recentre it the moment it finds itself uncovered makes two of them
+  // a canvas-height apart take turns dragging it back, every frame, forever.
+  // So claims are pooled instead: the canvas is centred on the SPAN of
+  // everything that wants it, which depends only on where those anchors sit
+  // in the document and so can't oscillate, and it is only moved when
+  // something that wants it has actually fallen off it.
+  let claimLo = Infinity, claimHi = -Infinity, claimNeed = false;
+  function claimCanvas2(docTop, docBottom, covered) {
+    if (docTop < claimLo) claimLo = docTop;
+    if (docBottom > claimHi) claimHi = docBottom;
+    if (!covered) claimNeed = true;
+  }
+  function needCanvas2() { claimNeed = true; }
+  function settleCanvas2() {
+    if (claimNeed && claimLo <= claimHi) placeCanvas2((claimLo + claimHi) / 2);
+    claimLo = Infinity; claimHi = -Infinity; claimNeed = false;
   }
 
   const touchTex = new TouchTexture();
@@ -2380,20 +2409,19 @@ void main(){
 
       // The dust is on screen long before the cloud gathers, so the shared
       // canvas has to be over the anchor by then — not just once it centres.
-      // But several of these can share one canvas-height, so only claim it
-      // when the anchor genuinely isn't covered and its middle is on screen;
-      // otherwise two neighbours tug it back and forth every frame.
+      // Register a claim rather than grabbing it; the arbiter settles them
+      // all at the end of the frame.
       const near = r.height > 0 && r.bottom > -vh * 0.2 && r.top < vh * 1.2;
       const docTop = r.top + window.scrollY;
       const covered = r.height > 0 &&
                       docTop > canvas2Top - 50 &&
                       docTop + r.height < canvas2Top + P2H + 50;
-      if (!covered && cy > 0 && cy < vh) placeCanvas2(docTop + r.height / 2);
+      if (near) claimCanvas2(docTop, docTop + r.height, covered);
 
       const inView = r.height > 0 && cy > 180 && cy < vh - 180;
       if (inView && !formed) {
         formed = true; fFrom = mat.uniforms.uForm.value; fTarget = 1; fStart = performance.now();
-        placeCanvas2(cy + window.scrollY);
+        needCanvas2();
       } else if (!inView && formed) {
         formed = false; fFrom = mat.uniforms.uForm.value; fTarget = 0; fStart = performance.now();
       }
@@ -2496,11 +2524,15 @@ void main(){
 
   const portraitUpdaters = [
     createAnt('assets/ant-colour.webp?v=1', 'assets/ant-depth.webp?v=1', 'celestra-ant'),
-    createPortrait('assets/team-blaine.webp?v=6',   'portrait-blaine'),
-    // mean luminance 0.60 against the ant's 0.25, so 1.35 * (0.25/0.60)
-    createAnt('assets/donnovan-colour.webp?v=1', 'assets/donnovan-depth.webp?v=1',
-              'portrait-donnovan', isMobile ? 9000 : 16000, 0.56),
-    createPortrait('assets/team-pete.webp?v=6',     'portrait-pete'),
+    // The founders are colour+depth clouds like the ant. Each brightness is
+    // 1.35 * (0.25 / its own mean subject luminance) — the ant's 0.25 is the
+    // reference, and a subject twice as bright needs half as much.
+    createAnt('assets/blaine-colour.webp?v=1', 'assets/blaine-depth.webp?v=1',
+              'portrait-blaine',   isMobile ? 9000 : 16000, 0.92),   // lum 0.37
+    createAnt('assets/donnovan-colour.webp?v=2', 'assets/donnovan-depth.webp?v=2',
+              'portrait-donnovan', isMobile ? 9000 : 16000, 0.56),   // lum 0.60
+    createAnt('assets/pete-colour.webp?v=1', 'assets/pete-depth.webp?v=1',
+              'portrait-pete',     isMobile ? 9000 : 16000, 0.64),   // lum 0.53
     createPortrait('assets/planet.webp?v=6',        'portrait-planet'),
     createPortrait('assets/out-there.webp?v=6',     'portrait-outthere'),
   ];
@@ -2520,6 +2552,8 @@ void main(){
       _portraitFormSum += sys.update();
       if (sys.isVisible()) _anyPortraitVisible = true;
     }
+    settleCanvas2();
+    sharedViewOff.value = scrollY - canvas2Top;
     // Dim main scatter stars further while portraits are visible
     const targetBright = _portraitFormSum > 0.1
       ? Math.max(0.15, 1.0 - _portraitFormSum * 0.17)
