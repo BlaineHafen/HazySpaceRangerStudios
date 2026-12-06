@@ -1532,7 +1532,9 @@ vec3 antPath(float form, float back, float seed, float z,
   // clamped rather than wrapped, so a tail sampled before the grain left home
   // sits AT home instead of leaping to the far end of the previous cycle
   float cyc = max(0.0, fract(uTime * uWindRate + seed * 7.13) - back * uWindRate);
-  vec2 wdir = normalize(uWind + vec2(cos(angle), sin(angle)) * 0.5);
+  // A small spread only — enough that the grains aren't marching in lockstep,
+  // not enough to break the one direction. 0.12 is about 7 degrees either way.
+  vec2 wdir = normalize(uWind + vec2(cos(angle), sin(angle)) * 0.12);
   pxy += wdir * (cyc * uWindDist) * lift;
   fade = mix(1.0, smoothstep(0.0, 0.06, cyc) * (1.0 - smoothstep(0.4, 1.0, cyc)), lift);
   return vec3(pxy, 0.0);
@@ -2196,9 +2198,9 @@ void main(){
         uNebR:       { value: 260 },   // nebula radius in px, set from the anchor
         uNebDim:     { value: 0.52 },  // how far down the dust sits vs the ant
         uWind:       { value: new THREE.Vector2(0.5, 0.86) },  // up and to the right
-        uWindFrac:   { value: 0.09 },  // ~9% of grains are on the wind at any time
-        uWindDist:   { value: 300 },   // px travelled per cycle, set from the anchor
-        uWindRate:   { value: 0.55 },  // ~1.8s from lifting off to gone
+        uWindFrac:   { value: 0.035 }, // ~3.5% of grains are on the wind at a time
+        uWindDist:   { value: 250 },   // px travelled per cycle, set from the anchor
+        uWindRate:   { value: 0.5 },   // ~2s from lifting off to gone
         uCentre:     { value: new THREE.Vector2(0, 0) },
         uColour:     { value: null },
         uDepthMap:   { value: null },
@@ -2260,9 +2262,9 @@ void main(){
       fragmentShader: antTrailFragmentShader,
       uniforms: Object.assign({}, mat.uniforms, {
         uTailSpan:    { value: 0 },
-        uTailTime:    { value: 0.085 },   // ~14px of tracer at the wind's speed
-        uTrailFrac:   { value: isMobile ? 0.5 : 0.75 },
-        uTrailBright: { value: 0.85 },
+        uTailTime:    { value: 0.055 },   // ~7px of tracer at the wind's speed
+        uTrailFrac:   { value: isMobile ? 0.3 : 0.45 },
+        uTrailBright: { value: 0.32 },
       }),
       transparent: true,
       depthTest:   false,
@@ -2443,7 +2445,7 @@ void main(){
         mat.uniforms.uDepth.value = r.width * 0.18;   // depth slab, half-range
         mat.uniforms.uFocal.value = r.width * 2.2;
         mat.uniforms.uNebR.value  = r.width * 0.46;   // dust spreads wider than the ant
-        mat.uniforms.uWindDist.value = r.width * 0.55;
+        mat.uniforms.uWindDist.value = r.width * 0.45;
       }
       // Idle drift plus whatever the viewer has thrown at it. Momentum carries
       // after release, then the offset bleeds away and the ant returns to its
