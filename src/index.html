@@ -583,7 +583,7 @@ body{background:#050505;font-family:'Outfit',sans-serif;color:rgba(255,255,255,.
   width:min(644px, 84vw);
   aspect-ratio:644 / 560;
   height:auto;
-  pointer-events:none;flex-shrink:0;
+  flex-shrink:0;     /* pointer events come from .cloud-anchor: it's draggable */
 }
 
 /* ===================== FOOTER ===================== */
@@ -1053,7 +1053,7 @@ html.modal-open,html.modal-open body{overflow:hidden}
 
 <!-- "Out There" particle sign-off — rendered by the particle system -->
 <section class="outthere">
-  <div class="outthere-anchor" id="portrait-outthere"></div>
+  <div class="outthere-anchor cloud-anchor" id="portrait-outthere"></div>
 </section>
 
 <!-- Footer -->
@@ -1762,15 +1762,31 @@ void main(){
   // in the document and so can't oscillate, and it is only moved when
   // something that wants it has actually fallen off it.
   let claimLo = Infinity, claimHi = -Infinity, claimNeed = false;
-  function claimCanvas2(docTop, docBottom, covered) {
+  let actLo   = Infinity, actHi   = -Infinity, actNeed   = false;
+  function claimCanvas2(docTop, docBottom, covered, active) {
+    if (active) {
+      if (docTop < actLo) actLo = docTop;
+      if (docBottom > actHi) actHi = docBottom;
+      if (!covered) actNeed = true;
+    }
     if (docTop < claimLo) claimLo = docTop;
     if (docBottom > claimHi) claimHi = docBottom;
     if (!covered) claimNeed = true;
   }
-  function needCanvas2() { claimNeed = true; }
   function settleCanvas2() {
-    if (claimNeed && claimLo <= claimHi) placeCanvas2((claimLo + claimHi) / 2);
-    claimLo = Infinity; claimHi = -Infinity; claimNeed = false;
+    // A gathered cloud MUST sit on the canvas or it is visibly clipped;
+    // resting dust can hang off the edge and nobody can tell. So whenever
+    // anything is gathering, gathered or dissolving, the canvas follows those
+    // and ignores the rest — otherwise two sections more than a canvas apart,
+    // both merely near on a tall screen, would split the difference and clip
+    // the one actually on show.
+    if (actLo <= actHi) {
+      if (actNeed) placeCanvas2((actLo + actHi) / 2);
+    } else if (claimNeed && claimLo <= claimHi) {
+      placeCanvas2((claimLo + claimHi) / 2);
+    }
+    claimLo = actLo = Infinity; claimHi = actHi = -Infinity;
+    claimNeed = actNeed = false;
   }
 
   const touchTex = new TouchTexture();
@@ -2114,7 +2130,7 @@ void main(){
   // bright: additive grains blow out on a light subject, so each cloud is
   // scaled by its own mean luminance against the ant's (0.25). A subject
   // twice as bright needs half the brightness to read the same.
-  function createAnt(colourSrc, depthSrc, anchorId, count, bright) {
+  function createAnt(colourSrc, depthSrc, anchorId, count, bright, hudOpts) {
     const PC = count || ANT_COUNT;
     const pos  = new Float32Array(PC * 3);
     const tgt  = new Float32Array(PC * 3);
@@ -2259,7 +2275,9 @@ void main(){
     // sit in the cloud, and faint links to their neighbours. Chosen by
     // farthest-point sampling so they spread over the whole silhouette
     // instead of clumping.
-    const HUD = { track: true, marks: true, links: true };
+    // Per-cloud, because a subject can want the cloud without the scan over
+    // it: pass e.g. { marks: false } to keep the reticles and drop the numbers.
+    const HUD = Object.assign({ track: true, marks: true, links: true }, hudOpts);
     let feats = null, hud = null, hctx = null;
 
     function pickFeatures(pool) {
@@ -2414,19 +2432,17 @@ void main(){
 
       // The dust is on screen long before the cloud gathers, so the shared
       // canvas has to be over the anchor by then — not just once it centres.
-      // Register a claim rather than grabbing it; the arbiter settles them
-      // all at the end of the frame.
+      // The claim itself goes in below, once this frame knows whether the
+      // cloud is on show; the arbiter settles every claim at the end.
       const near = r.height > 0 && r.bottom > -vh * 0.2 && r.top < vh * 1.2;
       const docTop = r.top + window.scrollY;
       const covered = r.height > 0 &&
                       docTop > canvas2Top - 50 &&
                       docTop + r.height < canvas2Top + P2H + 50;
-      if (near) claimCanvas2(docTop, docTop + r.height, covered);
 
       const inView = r.height > 0 && cy > 180 && cy < vh - 180;
       if (inView && !formed) {
         formed = true; fFrom = mat.uniforms.uForm.value; fTarget = 1; fStart = performance.now();
-        needCanvas2();
       } else if (!inView && formed) {
         formed = false; fFrom = mat.uniforms.uForm.value; fTarget = 0; fStart = performance.now();
       }
@@ -2440,6 +2456,9 @@ void main(){
         u.value = fTarget;
       }
 
+
+      const onShow = fTarget > 0 || u.value > 0.004;
+      if (near) claimCanvas2(docTop, docTop + r.height, covered, onShow);
 
       // The nebula never goes away while the anchor is anywhere near the
       // viewport — but it can only be drawn where the canvas reaches.
@@ -2540,7 +2559,8 @@ void main(){
               'portrait-pete',     isMobile ? 9000 : 16000, 0.64),   // lum 0.53
     createAnt('assets/planet-colour.webp?v=1', 'assets/planet-depth.webp?v=1',
               'portrait-planet',   isMobile ? 8000 : 50000, 1.00),   // lum 0.34
-    createPortrait('assets/out-there.webp?v=6',     'portrait-outthere'),
+    createAnt('assets/outthere-colour.webp?v=1', 'assets/outthere-depth.webp?v=1',
+              'portrait-outthere', isMobile ? 6000 : 26000, 0.34),   // lum 1.00
   ];
 
   // Track how many portraits are actively assembled so we can dim background stars
