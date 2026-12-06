@@ -2130,7 +2130,13 @@ void main(){
   // bright: additive grains blow out on a light subject, so each cloud is
   // scaled by its own mean luminance against the ant's (0.25). A subject
   // twice as bright needs half the brightness to read the same.
-  function createAnt(colourSrc, depthSrc, anchorId, count, bright, hudOpts) {
+  function createAnt(colourSrc, depthSrc, anchorId, count, bright, opts) {
+    opts = opts || {};
+    // Clouds that belong to a set gather together off the set's box instead of
+    // each anchor's own centre. The three founders are one row on a desktop
+    // but a tall stack on a phone, where one centre after another crosses the
+    // band and they arrive one at a time.
+    const groupSel = opts.group || null;
     const PC = count || ANT_COUNT;
     const pos  = new Float32Array(PC * 3);
     const tgt  = new Float32Array(PC * 3);
@@ -2281,8 +2287,8 @@ void main(){
     // farthest-point sampling so they spread over the whole silhouette
     // instead of clumping.
     // Per-cloud, because a subject can want the cloud without the scan over
-    // it: pass e.g. { marks: false } to keep the reticles and drop the numbers.
-    const HUD = Object.assign({ track: true, marks: true, links: true }, hudOpts);
+    // it: pass e.g. { hud: { marks: false } } for reticles with no numbers.
+    const HUD = Object.assign({ track: true, marks: true, links: true }, opts.hud);
     let feats = null, hud = null, hctx = null;
 
     function pickFeatures(pool) {
@@ -2448,7 +2454,14 @@ void main(){
                       docTop > canvas2Top - 50 &&
                       docTop + r.height < canvas2Top + P2H + 50;
 
-      const inView = r.height > 0 && cy > 180 && cy < vh - 180;
+      // A set gathers on its box OVERLAPPING the band, not on its centre
+      // reaching it: a stack taller than the viewport never has its centre
+      // anywhere useful, so a centre test would hold the whole set back.
+      const gr = groupSel ? document.querySelector(groupSel) : null;
+      const grr = gr ? gr.getBoundingClientRect() : null;
+      const inView = grr
+        ? (grr.height > 0 && grr.bottom > 180 && grr.top < vh - 180)
+        : (r.height > 0 && cy > 180 && cy < vh - 180);
       if (inView && !formed) {
         formed = true; fFrom = mat.uniforms.uForm.value; fTarget = 1; fStart = performance.now();
       } else if (!inView && formed) {
@@ -2494,13 +2507,26 @@ void main(){
       const uD = mat.uniforms.uDepth.value, uF = mat.uniforms.uFocal.value;
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      // The overlay canvas is exactly the anchor's box, so anything drawn
+      // past it is sliced off rather than wrapped — and a narrow anchor on a
+      // phone makes that the common case. Reticles are held a bracket's width
+      // inside the edge; the readout picks whichever side of its reticle it
+      // fits on below. The numbers still report the true 3D position, so
+      // holding a marker at the edge costs nothing but its last few pixels
+      // of travel.
+      const R = 7, L = 4;
+      const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
       const pos = feats.map(ft => {
         const dx = (ft.u - 0.5) * w, dy0 = (0.5 - ft.v) * h;
         const z = (ft.z - 0.5) * 2 * uD;
         const lx = dx * cy + z * sy, lz0 = -dx * sy + z * cy;
         const ly = dy0 * cp - lz0 * sp, lz = dy0 * sp + lz0 * cp;
         const persp = uF / Math.max(uF - lz, 1);
-        return { x: w / 2 + lx * persp, y: h / 2 - ly * persp,
+        // R + 2, not R + 1: a 1px stroke straddles its coordinate, so a
+        // bracket held exactly R from the border still paints the last pixel
+        // column and reads as flush against the edge.
+        return { x: clamp(w / 2 + lx * persp, R + 2, Math.max(R + 2, w - R - 2)),
+                 y: clamp(h / 2 - ly * persp, R + 2, Math.max(R + 2, h - R - 2)),
                  nx: lx / (w / 2), ny: ly / (h / 2), nz: lz / Math.max(uD, 1),
                  label: ft.label };
       });
@@ -2524,28 +2550,45 @@ void main(){
       hctx.strokeStyle = 'rgba(255,233,196,' + (0.55 * a).toFixed(3) + ')';
       hctx.fillStyle   = 'rgba(255,233,196,' + (0.62 * a).toFixed(3) + ')';
       hctx.lineWidth = 1;
-      hctx.font = "9px 'Share Tech Mono', monospace";
+      const fs = w < 360 ? 8 : 9;        // a phone's anchor has less room to give
+      hctx.font = fs + "px 'Share Tech Mono', monospace";
       hctx.textBaseline = 'middle';
-      const R = 7, L = 4;
-      for (const q of pos) {
-        if (HUD.track) {
-          hctx.beginPath();
+      hctx.textAlign = 'left';
+      if (HUD.track) {
+        hctx.beginPath();
+        for (const q of pos) {
           // corner brackets rather than a full box — lighter over the grain
           hctx.moveTo(q.x - R, q.y - R + L); hctx.lineTo(q.x - R, q.y - R); hctx.lineTo(q.x - R + L, q.y - R);
           hctx.moveTo(q.x + R - L, q.y - R); hctx.lineTo(q.x + R, q.y - R); hctx.lineTo(q.x + R, q.y - R + L);
           hctx.moveTo(q.x + R, q.y + R - L); hctx.lineTo(q.x + R, q.y + R); hctx.lineTo(q.x + R - L, q.y + R);
           hctx.moveTo(q.x - R + L, q.y + R); hctx.lineTo(q.x - R, q.y + R); hctx.lineTo(q.x - R, q.y + R - L);
-          hctx.stroke();
         }
-        if (HUD.marks) {
+        hctx.stroke();
+      }
+
+      if (HUD.marks) {
+        const gap = R + 5;
+        const marks = pos.map(q => {
           const txt = q.label + '  ' + sign(q.nx) + ' ' + sign(q.ny) + ' ' + sign(q.nz);
-          // flip the readout to the left of the reticle rather than let it
-          // run off the edge of the anchor
           const tw = hctx.measureText(txt).width;
-          const left = q.x + R + 5 + tw > w - 2;
-          hctx.textAlign = left ? 'right' : 'left';
-          hctx.fillText(txt, left ? q.x - R - 5 : q.x + R + 5, q.y - R + 2);
+          // right of the reticle, else left of it, else pinned inside the box:
+          // on a narrow anchor a readout can be too wide for either side
+          const tx = q.x + gap + tw <= w - 2 ? q.x + gap
+                   : q.x - gap - tw >= 2     ? q.x - gap - tw
+                   : clamp(q.x + gap, 2, Math.max(2, w - 2 - tw));
+          return { txt, tw, tx, ty: clamp(q.y - R + 2, fs, Math.max(fs, h - fs)) };
+        });
+        // Holding readouts inside the box pushes those near a corner onto the
+        // same line, so walk them in order and drop any that still collide
+        // onto the next one down.
+        marks.sort((a, b) => a.ty - b.ty);
+        for (let i = 1; i < marks.length; i++) {
+          const p = marks[i - 1], m = marks[i];
+          const sameRow = m.ty - p.ty < fs + 2;
+          const sameCol = m.tx < p.tx + p.tw + 3 && p.tx < m.tx + m.tw + 3;
+          if (sameRow && sameCol) m.ty = Math.min(p.ty + fs + 2, Math.max(fs, h - fs));
         }
+        for (const m of marks) hctx.fillText(m.txt, m.tx, m.ty);
       }
     }
 
@@ -2554,17 +2597,21 @@ void main(){
     return system;
   }
 
+  // The founders gather as one set, so a phone doesn't reveal them one at a
+  // time down a stack the viewport can only show a piece of.
+  const TEAM = { group: '.team-grid' };
+
   const portraitUpdaters = [
     createAnt('assets/ant-colour.webp?v=1', 'assets/ant-depth.webp?v=1', 'celestra-ant'),
     // The founders are colour+depth clouds like the ant. Each brightness is
     // 1.35 * (0.25 / its own mean subject luminance) — the ant's 0.25 is the
     // reference, and a subject twice as bright needs half as much.
     createAnt('assets/blaine-colour.webp?v=1', 'assets/blaine-depth.webp?v=1',
-              'portrait-blaine',   isMobile ? 9000 : 16000, 0.92),   // lum 0.37
+              'portrait-blaine',   isMobile ? 9000 : 16000, 0.92, TEAM),   // lum 0.37
     createAnt('assets/donnovan-colour.webp?v=2', 'assets/donnovan-depth.webp?v=2',
-              'portrait-donnovan', isMobile ? 9000 : 16000, 0.56),   // lum 0.60
+              'portrait-donnovan', isMobile ? 9000 : 16000, 0.56, TEAM),   // lum 0.60
     createAnt('assets/pete-colour.webp?v=1', 'assets/pete-depth.webp?v=1',
-              'portrait-pete',     isMobile ? 9000 : 16000, 0.64),   // lum 0.53
+              'portrait-pete',     isMobile ? 9000 : 16000, 0.64, TEAM),   // lum 0.53
     createAnt('assets/planet-colour.webp?v=1', 'assets/planet-depth.webp?v=1',
               'portrait-planet',   isMobile ? 8000 : 50000, 1.00),   // lum 0.34
     createAnt('assets/outthere-colour.webp?v=1', 'assets/outthere-depth.webp?v=1',
